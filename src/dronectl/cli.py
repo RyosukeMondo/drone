@@ -92,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out", type=Path, default=Path("runs") / time.strftime("%Y%m%d-%H%M%S"))
     r = sub.add_parser("report", help="ULog analysis and plots for a run directory")
     r.add_argument("run_dir", type=Path)
+    r.add_argument("--no-video", action="store_true", help="skip the MP4 replay")
     sub.add_parser("list", help="list scenarios")
     args = p.parse_args(argv)
     logging.basicConfig(
@@ -110,7 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(run_faults(args.scenarios, args.out))
     from dronectl.report import build_report
 
-    build_report(args.run_dir)
+    page = build_report(args.run_dir)
+    if not args.no_video:
+        from dronectl.video import render_video
+
+        print(f"video: {render_video(args.run_dir, page.parent / 'replay.mp4')}")
     return 0
 
 

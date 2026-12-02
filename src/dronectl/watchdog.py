@@ -18,13 +18,20 @@ class Watchdog:
         self._clock = clock
         self._last_kick = clock()
         self._tripped = False
+        self._stopped = False
 
     def kick(self) -> None:
         if not self._tripped:
             self._last_kick = self._clock()
 
+    def stop(self) -> None:
+        """Disarm for good (the supervised loop ended on purpose). check() stays False."""
+        self._stopped = True
+
     def check(self) -> bool:
         """Return True once the watchdog has tripped. Latches: a late kick does not reset it."""
+        if self._stopped:
+            return False
         if not self._tripped and self._clock() - self._last_kick > self._timeout_s:
             self._tripped = True
         return self._tripped

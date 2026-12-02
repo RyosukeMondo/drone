@@ -34,3 +34,11 @@ def test_kicks_keep_it_alive():
 def test_rejects_nonpositive_timeout():
     with pytest.raises(ValueError):
         Watchdog(0)
+
+
+def test_stop_disarms_for_good():
+    clock = FakeClock()
+    wd = Watchdog(0.5, clock)
+    wd.stop()
+    clock.t = 10.0
+    assert not wd.check()

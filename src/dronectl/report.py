@@ -7,6 +7,7 @@ entry, which both clocks record) and the expected outcome.
 
 import json
 import math
+import shutil
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
@@ -42,64 +43,56 @@ class Row:
     name: str
     summary: str
     facts: FlightFacts
-    fault_s: float | None  # fault instant in ULog seconds
-    verdict: dict
+    verdict: dict  # verdict.json written by the harness: the single source of results
     expect_safe: bool
+    expect_reentry: bool
+
+    @property
+    def fault_s(self) -> float | None:
+        return self.verdict.get("fault_ulog_s")
+
+    @property
+    def safe(self) -> bool:
+        return self.verdict["safe"]
+
+    @property
+    def meets_expectation(self) -> bool:
+        return (
+            self.safe == self.expect_safe
+            and self.verdict.get("reentered_offboard", False) == self.expect_reentry
+        )
 
     def mode_at(self, t: float) -> str:
-        current = self.facts.modes[0][1]
-        for ts, m in self.facts.modes:
-            if ts > t:
-                break
-            current = m
-        return current
+        return self.facts.mode_at(t)
 
-
-def _events(run: Path) -> dict[str, float]:
-    out = {}
-    for line in (run / "companion.jsonl").read_text().splitlines():
-        e = json.loads(line)
-        out.setdefault(e["event"], e["t"])
-    return out
+    @property
+    def signal_lost_after_s(self) -> float | None:
+        """PX4's own offboard-signal-lost flag, relative to the fault."""
+        lost, f = self.facts.signal_lost_s, self.fault_s
+        if lost is None or f is None or lost < f:
+            return None
+        return lost - f
 
 
 def load_rows(run_dir: Path) -> list[Row]:
     rows = []
     for name, sc in SCENARIOS.items():
         d = run_dir / name
-        if not (d / "flight.ulg").exists():
+        if not (d / "verdict.json").exists():
             continue
-        facts = load(d / "flight.ulg")
-        verdict = json.loads((d / "verdict.json").read_text())
-        fault_s = None
-        if verdict["fault_t"] is not None and facts.offboard_entered_s is not None:
-            started = _events(d)["offboard_started"]
-            fault_s = facts.offboard_entered_s + (verdict["fault_t"] - started)
-        rows.append(Row(name, sc.summary, facts, fault_s, verdict, sc.expect_safe))
+        rows.append(
+            Row(
+                name,
+                sc.summary,
+                load(d / "flight.ulg"),
+                json.loads((d / "verdict.json").read_text()),
+                sc.expect_safe,
+                sc.expect_reentry,
+            )
+        )
     if not rows:
-        raise FileNotFoundError(f"no scenario ULogs under {run_dir}")
+        raise FileNotFoundError(f"no scenario results under {run_dir}")
     return rows
-
-
-def ulog_metrics(r: Row) -> dict:
-    """Detection numbers re-derived from the ULog alone."""
-    f = r.facts
-    m = {"vibration_max": f.vibration_max, "innovation_ratio_max": f.innovation_ratio_max}
-    if r.fault_s is None:
-        return m
-    exit_after = next((t for t, mode in f.modes if t > r.fault_s and mode != "OFFBOARD"), None)
-    lost = f.signal_lost_s if f.signal_lost_s and f.signal_lost_s >= r.fault_s - 0.5 else None
-    t, x, y = f.track.t, f.track.x, f.track.y
-    i0 = int(np.searchsorted(t, r.fault_s))
-    after = slice(i0, None)
-    exc = float(np.nanmax(np.hypot(x[after] - x[i0], y[after] - y[i0]))) if i0 < t.size else 0.0
-    m |= {
-        "signal_lost_after_s": None if lost is None else lost - r.fault_s,
-        "left_offboard_after_s": None if exit_after is None else exit_after - r.fault_s,
-        "mode_after": r.mode_at(exit_after + 0.01) if exit_after else "OFFBOARD",
-        "excursion_m": exc,
-    }
-    return m
 
 
 # ── SVG drawing ──────────────────────────────────────────────────────────────
@@ -171,10 +164,10 @@ def track_svg(r: Row, size: int = 220, half_m: float = 12.0) -> str:
 
 
 def timeline_svg(
-    rows: list[Row], width: int = 760, before_s: float = 5.0, after_s: float = 25.0
+    rows: list[Row], width: int = 800, before_s: float = 5.0, after_s: float = 25.0
 ) -> str:
     label_w, bar_h, gap = 130, 16, 10
-    plot_w = width - label_w - 10
+    plot_w = width - label_w - 30  # room for the last tick label
     height = len(rows) * (bar_h + gap) + 30
 
     def x(t):
@@ -228,46 +221,50 @@ def _fmt(v, unit="", digits=1):
     return "–" if v is None else f"{v:.{digits}f}{unit}"
 
 
-def render_page(rows: list[Row], template: Path) -> str:
+def render_page(rows: list[Row], template: Path, narrative: dict[str, str]) -> str:
     tiles, table = [], []
     for r in rows:
-        m = ulog_metrics(r)
-        ok = r.verdict["safe"] == r.expect_safe
-        verdict_word = "safe" if r.verdict["safe"] else "unsafe"
+        v = r.verdict
+        word = "safe" if r.safe else "unsafe"
         tiles.append(
-            f'<figure class="tile {"bad" if not r.verdict["safe"] else ""}">{track_svg(r)}'
+            f'<figure class="tile {"" if r.safe else "bad"}">{track_svg(r)}'
             f"<figcaption><b>{escape(r.name)}</b><span>{escape(r.summary)}</span></figcaption>"
             "</figure>"
         )
         table.append(
             "<tr>"
             f"<th scope=row>{escape(r.name)}</th>"
-            f"<td>{_fmt(m.get('signal_lost_after_s'), ' s')}</td>"
-            f"<td>{_fmt(m.get('left_offboard_after_s'), ' s')}</td>"
-            f"<td>{escape(_mode_label(m.get('mode_after')))}</td>"
-            f"<td>{_fmt(m.get('excursion_m'), ' m')}</td>"
-            f'<td class="{verdict_word}">{verdict_word}</td>'
-            f"<td>{'matches' if ok else 'differs'}</td>"
+            f"<td>{_fmt(r.signal_lost_after_s, ' s', 2)}</td>"
+            f"<td>{_fmt(v['detect_s'], ' s', 2)}</td>"
+            f"<td>{escape(_mode_label(v['first_mode_after']))}</td>"
+            f"<td>{_fmt(v['excursion_m'] if v['fault_t'] else None, ' m')}</td>"
+            f"<td>{'yes' if v.get('reentered_offboard') else 'no'}</td>"
+            f'<td class="{word}">{word}</td>'
+            f"<td>{'as expected' if r.meets_expectation else 'differs'}</td>"
             "</tr>"
         )
-    params = rows[0].facts.params
-    param_list = "".join(f"<li><code>{k}</code> = {v:g}</li>" for k, v in params.items())
+    params = "".join(f"<li><code>{k}</code> = {v:g}</li>" for k, v in rows[0].facts.params.items())
     html = template.read_text()
-    return (
-        html.replace("{{TILES}}", "\n".join(tiles))
-        .replace("{{TABLE}}", "\n".join(table))
-        .replace("{{TIMELINE}}", timeline_svg(rows))
-        .replace("{{PARAMS}}", param_list)
-    )
+    fills = {
+        "TILES": "\n".join(tiles),
+        "TABLE": "\n".join(table),
+        "TIMELINE": timeline_svg(rows),
+        "PARAMS": params,
+    } | narrative
+    for key, value in fills.items():
+        html = html.replace("{{" + key + "}}", value)
+    if "{{" in html:
+        raise ValueError(f"unfilled placeholder in template: {html[html.index('{{') :][:40]}")
+    return html
 
 
 def build_report(run_dir: Path, out_dir: Path | None = None) -> Path:
     rows = load_rows(run_dir)
     out_dir = out_dir or run_dir / "report"
     out_dir.mkdir(parents=True, exist_ok=True)
-    template = Path(__file__).parent / "templates" / "report.html"
-    (out_dir / "index.html").write_text(render_page(rows, template))
-    metrics = {r.name: ulog_metrics(r) | {"verdict": r.verdict} for r in rows}
-    (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, default=float))
+    here = Path(__file__).parent / "templates"
+    narrative = json.loads((here / "narrative.json").read_text())
+    (out_dir / "index.html").write_text(render_page(rows, here / "report.html", narrative))
+    shutil.copytree(here / "fonts", out_dir / "fonts", dirs_exist_ok=True)
     print(f"report: {out_dir / 'index.html'}")
     return out_dir / "index.html"

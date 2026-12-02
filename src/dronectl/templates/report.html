@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>When the companion computer fails: PX4 offboard fault matrix</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
 <style>
+  @font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url(fonts/IBMPlexSans-Regular.ttf); font-display: swap; }
+  @font-face { font-family: "IBM Plex Sans"; font-weight: 500; src: url(fonts/IBMPlexSans-Medium.ttf); font-display: swap; }
+  @font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url(fonts/IBMPlexSans-SemiBold.ttf); font-display: swap; }
   :root {
     --paper: #F6F8F9;
     --ink: #15212C;
@@ -17,13 +17,14 @@
     --hold: #B7800B;
     --land: #2E8A57;
     --fault: #C2312F;
+    --rtl: #7A4FB0;
     --measure: 68ch;
   }
   * { box-sizing: border-box; }
   html { background: var(--paper); color: var(--ink); }
   body {
     margin: 0;
-    font: 400 17px/1.55 "IBM Plex Sans", "IBM Plex Sans JP", system-ui, sans-serif;
+    font: 400 17px/1.55 "IBM Plex Sans", "Noto Sans JP", system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
   }
   main { max-width: 1120px; margin: 0 auto; padding: 56px 28px 96px; }
@@ -34,7 +35,7 @@
   h2 { font-weight: 600; font-size: 22px; line-height: 1.25; margin: 72px 0 12px; }
   p, li { max-width: var(--measure); }
   .lede { font-size: 20px; color: var(--ink-soft); margin: 0 0 40px; }
-  .ja { color: var(--ink-soft); font-size: 15px; }
+  .note { color: var(--ink-soft); font-size: 15px; }
   a { color: var(--offboard); text-underline-offset: 3px; }
   a:focus-visible { outline: 2px solid var(--offboard); outline-offset: 2px; }
   code { font-size: 0.92em; }
@@ -46,7 +47,7 @@
   }
   .tile { margin: 0; }
   .tile svg { width: 100%; height: auto; display: block; background: #fff;
-              border: 1px solid var(--grid); overflow: visible; }
+              border: 1px solid var(--grid); overflow: hidden; }
   .tile.bad svg { border-color: var(--fault); }
   .tile figcaption { padding-top: 8px; font-size: 14px; line-height: 1.4; }
   .tile figcaption b { display: block; font-weight: 600; }
@@ -104,6 +105,7 @@
   <ul class="legend">
     <li style="--c: var(--offboard)">Offboard (companion in control)</li>
     <li style="--c: var(--hold)">Hold (PX4 failsafe)</li>
+    <li style="--c: var(--rtl)">Return to launch (PX4 failsafe)</li>
     <li style="--c: var(--land)">Land</li>
     <li class="x">Fault injected</li>
     <li class="dash">Planned 10 m square</li>
@@ -116,42 +118,44 @@
     <thead><tr>
       <th scope=col>Scenario</th><th scope=col>PX4 flags signal lost</th>
       <th scope=col>Leaves offboard</th><th scope=col>Switches to</th>
-      <th scope=col>Drift after fault</th><th scope=col>Verdict</th><th scope=col>Against expectation</th>
+      <th scope=col>Drift off course</th><th scope=col>Resumes offboard</th>
+      <th scope=col>Verdict</th><th scope=col>Against expectation</th>
     </tr></thead>
     <tbody>{{TABLE}}</tbody>
   </table>
   </div>
-  <p class="ja">Safe means PX4 left offboard within 3 s of the fault and the vehicle drifted less than 8 m.</p>
+  <p class="note">Safe means PX4 left offboard within 3 s of the fault, and the vehicle never strayed more than 5 m from the straight line between where it was at the fault and home. Holding in place and returning home both pass; flying on does not.</p>
 
   <h2>Flight mode around the fault</h2>
+  <p>Each bar is one flight, coloured by the mode PX4 was in. The red line is the fault.</p>
   <div class="scroll">{{TIMELINE}}</div>
 
   {{FINDINGS}}
 
   <h2>How it is tested</h2>
   <p>Each scenario gets a fresh PX4 v1.17.0 SITL with Gazebo Harmonic in a container. The companion app flies a 10 m square with offboard velocity setpoints through MAVSDK. Seven seconds in, the harness injects one failure. A separate observer on the ground-station link, sharing no code with the companion, records what PX4 does.</p>
-  <svg class="topology" viewBox="0 0 860 250" role="img" aria-label="Test topology: harness with relay and observer, companion app, PX4 SITL in a container">
-    <g><rect x="20" y="30" width="210" height="80" rx="3"/>
-      <text x="36" y="58">Companion app</text>
-      <text x="36" y="80" class="soft">MAVSDK v4, 20 Hz setpoints</text>
-      <text x="36" y="98" class="soft">watchdog (hardened mode)</text></g>
-    <g class="judge"><rect x="320" y="30" width="200" height="190" rx="3"/>
-      <text x="336" y="58">Harness (the judge)</text>
-      <text x="336" y="92">UDP relay</text>
-      <text x="336" y="110" class="soft">cuts the link on demand</text>
-      <text x="336" y="160">Observer</text>
-      <text x="336" y="178" class="soft">pymavlink, GCS heartbeat</text>
-      <text x="336" y="206" class="soft">signals: SIGTERM, KILL, USR1</text></g>
-    <g><rect x="620" y="30" width="220" height="190" rx="3"/>
-      <text x="636" y="58">PX4 v1.17.0 SITL</text>
-      <text x="636" y="80" class="soft">Gazebo Harmonic, x500</text>
-      <text x="636" y="98" class="soft">headless, CPU only</text>
-      <text x="636" y="200" class="soft">ULog: the primary record</text></g>
-    <path d="M230 95 H320"/><text x="240" y="88" class="soft">:14541</text>
-    <path d="M520 95 H620"/><text x="540" y="88" class="soft">:14540 offboard</text>
-    <path class="cut" d="M462 82 l12 26"/>
-    <path d="M620 165 H520"/><text x="540" y="158" class="soft">:14550 GCS</text>
-    <path d="M420 220 V236 H125 V110"/>
+  <svg class="topology" viewBox="0 0 900 270" role="img" aria-label="Test topology: companion app, harness with relay and observer, PX4 SITL in a container">
+    <g><rect x="10" y="30" width="200" height="86" rx="3"/>
+      <text x="26" y="58">Companion app</text>
+      <text x="26" y="80" class="soft">MAVSDK v4, 20 Hz setpoints</text>
+      <text x="26" y="98" class="soft">watchdog, yield on takeover</text></g>
+    <g class="judge"><rect x="330" y="30" width="220" height="190" rx="3"/>
+      <text x="346" y="58">Harness (the judge)</text>
+      <text x="346" y="92">UDP relay</text>
+      <text x="346" y="110" class="soft">cuts the link on demand</text>
+      <text x="346" y="160">Observer</text>
+      <text x="346" y="178" class="soft">pymavlink, sends GCS heartbeat</text></g>
+    <g><rect x="680" y="30" width="210" height="190" rx="3"/>
+      <text x="696" y="58">PX4 v1.17.0 SITL</text>
+      <text x="696" y="80" class="soft">Gazebo Harmonic, x500</text>
+      <text x="696" y="98" class="soft">headless, CPU only</text>
+      <text x="696" y="200" class="soft">writes the ULog</text></g>
+    <path d="M210 100 H330"/><text x="224" y="92" class="soft">UDP 14541</text>
+    <path d="M550 100 H680"/><text x="562" y="92" class="soft">UDP 14540 offboard</text>
+    <path class="cut" d="M609 108 l10 -18"/>
+    <path d="M680 170 H550"/><text x="562" y="162" class="soft">UDP 14550 GCS</text>
+    <path d="M110 116 V250 H440 V220"/>
+    <text x="126" y="244" class="soft">fault signals: SIGTERM, SIGKILL, SIGUSR1 (hang)</text>
   </svg>
 
   <h2>Configuration under test</h2>

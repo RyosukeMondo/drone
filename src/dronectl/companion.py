@@ -20,6 +20,7 @@ Fault hooks (driven by the harness through signals):
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -45,9 +46,11 @@ def event(name: str, **fields) -> None:
     print(json.dumps({"event": name, "t": time.time(), **fields}), flush=True)
 
 
-def start_watchdog_thread(wd: Watchdog) -> threading.Thread:
+def start_watchdog_thread(wd: Watchdog, stopped: threading.Event) -> threading.Thread:
     def run():
         while not wd.check():
+            if stopped.is_set():
+                return
             time.sleep(0.02)
         event("watchdog_trip", stale_s=round(wd.stale_for_s, 3))
         os.kill(os.getpid(), signal.SIGKILL)
@@ -66,12 +69,36 @@ async def first(gen, predicate, timeout_s: float):
     return await asyncio.wait_for(_wait(), timeout_s)
 
 
-async def watch_takeover(telem: TelemetryAsync, taken_over: asyncio.Event) -> None:
-    async for mode in telem.subscribe_flight_mode():
-        if mode != FlightMode.OFFBOARD:
-            event("lost_control", mode=mode.name)
-            taken_over.set()
-            return
+async def watch_takeover(telem: TelemetryAsync, taken_over: asyncio.Event,
+                         link_timeout_s: float) -> None:  # fmt: skip
+    """Set taken_over when PX4 leaves OFFBOARD, or when its telemetry goes stale.
+
+    A severed link hides the mode change, so silence itself must count as
+    losing control: otherwise the setpoint stream resumes with the link and
+    PX4 re-enters OFFBOARD as soon as its failsafe clears.
+    """
+    link = Watchdog(link_timeout_s)
+
+    async def feed():
+        async for _ in telem.subscribe_position_velocity_ned():
+            link.kick()
+
+    async def modes():
+        async for mode in telem.subscribe_flight_mode():
+            if mode != FlightMode.OFFBOARD:
+                return f"mode {mode.name}"
+
+    async def silence():
+        while not link.check():
+            await asyncio.sleep(0.02)
+        return f"no telemetry for {link.stale_for_s:.2f} s"
+
+    tasks = [asyncio.create_task(c) for c in (feed(), modes(), silence())]
+    done, pending = await asyncio.wait(tasks[1:], return_when=asyncio.FIRST_COMPLETED)
+    for task in [*pending, tasks[0]]:
+        task.cancel()
+    event("lost_control", reason=done.pop().result())
+    taken_over.set()
 
 
 async def fly(args) -> int:
@@ -113,17 +140,24 @@ async def fly(args) -> int:
         event("offboard_started")
 
         wd = Watchdog(args.watchdog_s)
+        wd_stopped = threading.Event()
         if args.hardened:
-            start_watchdog_thread(wd)
+            start_watchdog_thread(wd, wd_stopped)
 
         taken_over = asyncio.Event()
         if args.hardened:
-            _yield_task = asyncio.create_task(watch_takeover(telem, taken_over))  # keep a ref
+            _yield_task = asyncio.create_task(  # noqa: RUF006 - reference kept on purpose
+                watch_takeover(telem, taken_over, args.link_timeout_s)
+            )
 
         t0 = loop.time()
         while loop.time() - t0 < plan.duration_s + 2:
             if taken_over.is_set():
-                await offboard.stop()
+                wd_stopped.set()
+                # Stop streaming setpoints. Over a dead link the mode command
+                # cannot be acknowledged, so do not wait for it.
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(offboard.stop(), timeout=1.0)
                 event("yielded")
                 await first(telem.subscribe_armed(), lambda armed: not armed, timeout_s=180)
                 event("disarmed")
@@ -132,6 +166,7 @@ async def fly(args) -> int:
                 event("hang_injected")
                 time.sleep(3600)  # deliberately blocks the event loop
             if stop.is_set():
+                wd_stopped.set()
                 event("clean_exit")
                 await offboard.stop()
                 await action.hold()
@@ -143,6 +178,7 @@ async def fly(args) -> int:
             wd.kick()
             await asyncio.sleep(1 / SETPOINT_HZ)
 
+        wd_stopped.set()
         await offboard.set_velocity_ned(VelocityNedYaw(0, 0, 0, 0))
         await offboard.stop()
         await action.land()
@@ -160,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--speed", type=float, default=2.0)
     p.add_argument("--hardened", action="store_true")
     p.add_argument("--watchdog-s", type=float, default=0.5)
+    p.add_argument("--link-timeout-s", type=float, default=0.5)
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, stream=sys.stderr)

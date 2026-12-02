@@ -7,10 +7,15 @@ Fault hooks (driven by the harness through signals):
            C++ thread keeps re-sending the last setpoint at 20 Hz, so PX4
            cannot tell the companion is dead.
 
---hardened adds a watchdog thread: when the decision loop stops kicking it,
-the companion SIGKILLs itself. A frozen-but-streaming companion (which PX4
-cannot detect) becomes a silent one (which PX4's offboard-loss failsafe
-handles). Fail silent, let the autopilot own the safety decision.
+--hardened adds two behaviours:
+  * a watchdog thread: when the decision loop stops kicking it, the
+    companion SIGKILLs itself. A frozen-but-streaming companion (which PX4
+    cannot detect) becomes a silent one (which PX4's offboard-loss failsafe
+    handles). Fail silent, let the autopilot own the safety decision.
+  * yield on takeover: if PX4 leaves OFFBOARD while the companion believes
+    it is in control (a failsafe, or a pilot), the companion stops its
+    setpoint stream for good. Without this, PX4 returns to OFFBOARD when the
+    failsafe clears and the companion silently resumes a stale plan.
 """
 
 import argparse
@@ -26,7 +31,7 @@ import time
 from mavsdk.asyncio import ComponentType, Configuration, Mavsdk
 from mavsdk.asyncio.plugins.action import ActionAsync
 from mavsdk.asyncio.plugins.offboard import OffboardAsync, VelocityNedYaw
-from mavsdk.asyncio.plugins.telemetry import TelemetryAsync
+from mavsdk.asyncio.plugins.telemetry import FlightMode, TelemetryAsync
 
 from dronectl.mission import SquarePlan
 from dronectl.watchdog import Watchdog
@@ -59,6 +64,14 @@ async def first(gen, predicate, timeout_s: float):
                 return item
 
     return await asyncio.wait_for(_wait(), timeout_s)
+
+
+async def watch_takeover(telem: TelemetryAsync, taken_over: asyncio.Event) -> None:
+    async for mode in telem.subscribe_flight_mode():
+        if mode != FlightMode.OFFBOARD:
+            event("lost_control", mode=mode.name)
+            taken_over.set()
+            return
 
 
 async def fly(args) -> int:
@@ -103,8 +116,18 @@ async def fly(args) -> int:
         if args.hardened:
             start_watchdog_thread(wd)
 
+        taken_over = asyncio.Event()
+        if args.hardened:
+            _yield_task = asyncio.create_task(watch_takeover(telem, taken_over))  # keep a ref
+
         t0 = loop.time()
         while loop.time() - t0 < plan.duration_s + 2:
+            if taken_over.is_set():
+                await offboard.stop()
+                event("yielded")
+                await first(telem.subscribe_armed(), lambda armed: not armed, timeout_s=180)
+                event("disarmed")
+                return 0
             if hang.is_set():
                 event("hang_injected")
                 time.sleep(3600)  # deliberately blocks the event loop

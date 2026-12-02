@@ -14,15 +14,7 @@ from pathlib import Path
 
 from pymavlink import mavutil
 
-
-@dataclass
-class Sample:
-    t: float
-    mode: str
-    armed: bool
-    x: float
-    y: float
-    z: float
+from dronectl.verdict import Sample
 
 
 @dataclass

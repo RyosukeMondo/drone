@@ -1,0 +1,21 @@
+IMAGE ?= drone-sim:px4-v1.17.0
+RUN   ?= runs/latest
+
+.PHONY: gate test lint sim-image faults report
+gate: lint test                ## fast gate: lint + unit tests (no simulator)
+
+lint:
+	uv run ruff check src tests
+	uv run ruff format --check src tests
+
+test:
+	uv run pytest -q
+
+sim-image:                     ## build PX4 v1.17 SITL + Gazebo Harmonic image
+	docker build -t $(IMAGE) sim
+
+faults:                        ## run the full fault matrix against SITL (~6 min)
+	rm -rf $(RUN) && uv run dronectl faults --out $(RUN)
+
+report:                        ## ULog analysis, plots, page and video for $(RUN)
+	uv run dronectl report $(RUN)

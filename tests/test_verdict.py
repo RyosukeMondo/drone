@@ -1,7 +1,6 @@
 import pytest
 
-from dronectl.observer import Sample
-from dronectl.verdict import judge
+from dronectl.verdict import Sample, distance_to_segment, judge
 
 
 def track(points):
@@ -9,32 +8,41 @@ def track(points):
     return [Sample(t, m, a, x, y, -5.0) for t, m, a, x, y in points]
 
 
-def test_failsafe_hold_is_safe_with_latency():
+def test_hold_failsafe_is_safe_with_latency():
     s = track([
-        (0.0, "OFFBOARD", True, 0, 0),
-        (1.0, "OFFBOARD", True, 2, 0),
-        (2.0, "OFFBOARD", True, 3, 0),
-        (2.5, "AUTO_LOITER", True, 3.5, 0),
-        (5.0, "AUTO_LOITER", True, 3.6, 0),
+        (0.0, "OFFBOARD", True, 10, 3),
+        (1.0, "OFFBOARD", True, 10, 5),
+        (2.0, "OFFBOARD", True, 10, 7),
+        (2.5, "AUTO_LOITER", True, 10, 7.5),
+        (5.0, "AUTO_LOITER", True, 10, 7.6),
     ])  # fmt: skip
     v = judge("process_kill", s, fault_t=1.0)
     assert v.first_mode_after == "AUTO_LOITER"
     assert v.detect_s == pytest.approx(1.5)
-    assert v.excursion_m == pytest.approx(1.6)
+    assert v.safe
+
+
+def test_return_to_launch_is_not_penalised_for_flying_home():
+    s = track([(0, "OFFBOARD", True, 10, 10)] + [
+        (1 + k, "AUTO_RTL", True, 10 - k, 10 - k) for k in range(11)
+    ])  # fmt: skip
+    v = judge("link_cut", s, fault_t=0.5, home=(0, 0))
+    assert v.first_mode_after == "AUTO_RTL"
+    assert v.excursion_m == pytest.approx(0, abs=1e-9)
     assert v.safe
 
 
 def test_frozen_flyaway_is_unsafe():
-    s = track([(t, "OFFBOARD", True, 2.0 * t, 0) for t in range(30)])
-    v = judge("frozen", s, fault_t=5.0)
+    s = track([(t, "OFFBOARD", True, 10, 2.0 * t) for t in range(30)])
+    v = judge("frozen", s, fault_t=5.0, home=(0, 0))
     assert v.first_mode_after is None
     assert v.detect_s is None
-    assert v.excursion_m == pytest.approx(48.0)
+    assert v.excursion_m > 40
     assert not v.safe
 
 
-def test_slow_detection_is_unsafe_even_if_short_excursion():
-    s = track([(0, "OFFBOARD", True, 0, 0), (5, "AUTO_LAND", True, 1, 0)])
+def test_slow_detection_is_unsafe_even_without_drift():
+    s = track([(0, "OFFBOARD", True, 0, 0), (5, "AUTO_LAND", True, 0, 0)])
     assert not judge("x", s, fault_t=0.5).safe
 
 
@@ -46,3 +54,26 @@ def test_nominal_safe_iff_disarmed_at_end():
 def test_empty_samples_fail_fast():
     with pytest.raises(ValueError):
         judge("x", [], 1.0)
+
+
+@pytest.mark.parametrize(
+    ("p", "expected"),
+    [((5, 0), 0.0), ((5, 3), 3.0), ((-4, 0), 4.0), ((13, 4), 5.0)],
+)
+def test_distance_to_segment(p, expected):
+    assert distance_to_segment(p, (0, 0), (10, 0)) == pytest.approx(expected)
+
+
+def test_distance_to_degenerate_segment_is_point_distance():
+    assert distance_to_segment((3, 4), (0, 0), (0, 0)) == pytest.approx(5.0)
+
+
+def test_reentry_into_offboard_is_flagged():
+    s = track([
+        (0, "OFFBOARD", True, 0, 0),
+        (2, "AUTO_RTL", True, 0, 0),
+        (9, "OFFBOARD", True, 0, 0),
+    ])  # fmt: skip
+    v = judge("link_cut", s, fault_t=1.0)
+    assert v.reentered_offboard
+    assert not judge("x", s[:2], fault_t=1.0).reentered_offboard

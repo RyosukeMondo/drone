@@ -21,12 +21,17 @@ from pathlib import Path
 from dronectl.observer import Observer
 from dronectl.relay import UdpRelay
 from dronectl.sim import SimContainer
+from dronectl.ulog import load as load_ulog
 from dronectl.verdict import Verdict, judge
 
 log = logging.getLogger(__name__)
 
 FAULT_AFTER_OFFBOARD_S = 7.0  # mid second leg: vehicle is moving east at 2 m/s
 OBSERVE_AFTER_FAULT_S = 25.0
+
+
+class SetupError(RuntimeError):
+    """The scenario never reached the fault point: an environment problem, not a result."""
 
 
 @dataclass
@@ -68,13 +73,17 @@ class Scenario:
     inject: Inject | None
     hardened: bool = False
     expect_safe: bool = True
+    expect_reentry: bool = False  # vehicle goes back to OFFBOARD after the failsafe
 
 
 SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
     Scenario("nominal", "fly the square and land", None),
     Scenario("clean_exit", "companion stops offboard, commands Hold, exits", _clean_exit),
     Scenario("process_kill", "companion SIGKILLed mid-flight", _process_kill),
-    Scenario("link_cut", "MAVLink link severed 10 s, then restored", _link_cut),
+    Scenario("link_cut", "MAVLink link severed 10 s, then restored", _link_cut,
+             expect_reentry=True),
+    Scenario("link_cut_hardened", "same cut, companion yields when PX4 takes over",
+             _link_cut, hardened=True),
     Scenario("power_loss", "companion and link die together", _power_loss),
     Scenario("frozen", "decision loop hangs; MAVSDK keeps streaming the stale setpoint",
              _hang, expect_safe=False),
@@ -120,7 +129,10 @@ async def run_scenario(sc: Scenario, out: Path) -> Verdict:
         )
         events: list[dict] = []
         reader = asyncio.create_task(_read_events(proc, events, out / "companion.jsonl"))
-        await _wait_event(events, "offboard_started", timeout_s=150)
+        try:
+            await _wait_event(events, "offboard_started", timeout_s=150)
+        except TimeoutError as e:
+            raise SetupError(f"{sc.name}: {e}") from e
 
         if sc.inject is None:
             await asyncio.wait_for(proc.wait(), timeout=120)
@@ -143,8 +155,40 @@ async def run_scenario(sc: Scenario, out: Path) -> Verdict:
         sim.stop()
 
     observer.dump(out / "observer.jsonl")
-    for i, ulg in enumerate(sim.ulogs()):
-        shutil.copy(ulg, out / f"flight{'' if i == 0 else i}.ulg")
-    verdict = judge(sc.name, observer.samples, fault_t)
-    (out / "verdict.json").write_text(json.dumps(asdict(verdict), indent=2))
+    ulogs = sim.ulogs()
+    if not ulogs:
+        raise RuntimeError(f"{sc.name}: PX4 wrote no ULog under {sim.log_dir}")
+    shutil.copy(ulogs[-1], out / "flight.ulg")
+    return judge_run(sc.name, out, observer.samples, fault_t)
+
+
+def judge_run(name: str, out: Path, observed: list, fault_wall: float | None) -> Verdict:
+    """Primary verdict from the ULog; the live observer must agree on the failsafe mode."""
+    facts = load_ulog(out / "flight.ulg")
+    events = {}
+    for line in (out / "companion.jsonl").read_text().splitlines():
+        e = json.loads(line)
+        events.setdefault(e["event"], e["t"])
+    fault_s = None
+    if fault_wall is not None:
+        fault_s = facts.fault_time(events["offboard_started"], fault_wall)
+    samples = facts.samples()
+    verdict = judge(name, samples, fault_s, home=(samples[0].x, samples[0].y))
+    cross = judge(name, observed, fault_wall) if observed else None
+    agree = cross is None or _same_mode(cross.first_mode_after, verdict.first_mode_after)
+    record = asdict(verdict) | {
+        "fault_ulog_s": fault_s,
+        "observer": None if cross is None else asdict(cross),
+        "observer_agrees": agree,
+    }
+    (out / "verdict.json").write_text(json.dumps(record, indent=2))
+    if not agree:
+        log.warning("%s: observer saw %s, ULog says %s", name,
+                    cross.first_mode_after, verdict.first_mode_after)  # fmt: skip
     return verdict
+
+
+def _same_mode(observer_mode: str | None, ulog_mode: str | None) -> bool:
+    """pymavlink names PX4 modes without the AUTO_ prefix (RTL vs AUTO_RTL)."""
+    norm = {"AUTO_LOITER": "LOITER", "AUTO_RTL": "RTL", "AUTO_LAND": "LAND"}
+    return norm.get(ulog_mode, ulog_mode) == norm.get(observer_mode, observer_mode)

@@ -9,24 +9,31 @@ import argparse
 import asyncio
 import json
 import logging
+import shutil
 import sys
 import time
 from pathlib import Path
 
-from dronectl.harness import SCENARIOS, run_scenario
+from dronectl.harness import SCENARIOS, Scenario, SetupError, run_scenario
 from dronectl.verdict import Verdict
 
 
-def render_table(rows: list[tuple[Verdict, bool]]) -> str:
-    cols = ["scenario", "failsafe_to", "detect_s", "excursion_m", "final", "safe", "expected"]
+def meets_expectation(v: Verdict, sc: Scenario) -> bool:
+    return v.safe == sc.expect_safe and v.reentered_offboard == sc.expect_reentry
+
+
+def render_table(rows: list[tuple[Verdict, Scenario]]) -> str:
+    cols = ["scenario", "failsafe_to", "detect_s", "drift_m", "re-entry", "safe", "expected"]
     data = []
-    for v, expect in rows:
+    for v, sc in rows:
         r = v.as_row()
-        ok = r["safe"] == expect
+        want = "safe" if sc.expect_safe else "unsafe"
+        want += ", re-entry" if sc.expect_reentry else ""
         data.append([
             r["scenario"], r["failsafe_to"], "-" if r["detect_s"] is None else f"{r['detect_s']}",
-            f"{r['excursion_m']}", r["final"], "safe" if r["safe"] else "UNSAFE",
-            ("✓ " if ok else "✗ ") + ("safe" if expect else "unsafe"),
+            f"{r['excursion_m']}", "yes" if r["reentry"] else "no",
+            "safe" if r["safe"] else "UNSAFE",
+            ("✓ " if meets_expectation(v, sc) else "✗ ") + want,
         ])  # fmt: skip
     widths = [max(len(c), *(len(row[i]) for row in data)) for i, c in enumerate(cols)]
 
@@ -42,22 +49,38 @@ def render_table(rows: list[tuple[Verdict, bool]]) -> str:
     return "\n".join(out)
 
 
+SETUP_ATTEMPTS = 3
+
+
 async def run_faults(names: list[str], out: Path) -> int:
-    rows = []
+    rows, errors = [], []
     for name in names:
         sc = SCENARIOS[name]
         print(f"── {name}: {sc.summary}", flush=True)
-        v = await run_scenario(sc, out / name)
-        rows.append((v, sc.expect_safe))
+        v = None
+        for attempt in range(1, SETUP_ATTEMPTS + 1):
+            try:
+                v = await run_scenario(sc, out / name)
+                break
+            except SetupError as e:
+                print(f"   setup failed (attempt {attempt}/{SETUP_ATTEMPTS}): {e}", flush=True)
+                shutil.move(out / name, out / f"{name}.setup-failed-{attempt}")
+        if v is None:
+            errors.append(name)
+            continue
+        rows.append((v, sc))
         print(
             f"   safe={v.safe} failsafe_to={v.first_mode_after} detect_s={v.detect_s}", flush=True
         )
     table = render_table(rows)
+    if errors:
+        table += f"\nERROR: setup never reached the fault point for: {', '.join(errors)}"
     print(table)
     (out / "summary.txt").write_text(table + "\n")
     (out / "summary.json").write_text(json.dumps(
-        [{**v.as_row(), "expected_safe": e} for v, e in rows], indent=2))  # fmt: skip
-    return 0 if all(v.safe == e for v, e in rows) else 1
+        [{**v.as_row(), "expected_safe": sc.expect_safe, "expected_reentry": sc.expect_reentry,
+          "meets_expectation": meets_expectation(v, sc)} for v, sc in rows], indent=2))  # fmt: skip
+    return 0 if not errors and all(meets_expectation(v, sc) for v, sc in rows) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.cmd == "list":
         for sc in SCENARIOS.values():
-            print(f"{sc.name:<16} {sc.summary}")
+            print(f"{sc.name:<18} {sc.summary}")
         return 0
     if args.cmd == "faults":
         unknown = set(args.scenarios) - set(SCENARIOS)

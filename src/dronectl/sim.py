@@ -33,6 +33,8 @@ class SimContainer:
         _docker("rm", "-f", self.name, check=False)
         _docker(
             "run", "-d", "--rm", "--network", "host", "--name", self.name,
+            # host network shares gz-transport discovery: isolate each sim
+            "-e", f"GZ_PARTITION={self.name}", "-e", "GZ_IP=127.0.0.1",
             "-v", f"{self.log_dir.resolve()}:{LOG_DIR_IN_CONTAINER}",
             self.image,
         )  # fmt: skip
@@ -43,7 +45,7 @@ class SimContainer:
         while time.monotonic() < deadline:
             out = _docker("logs", self.name, check=False)
             text = out.stdout + out.stderr
-            if "Ready for takeoff" in text:
+            if "Startup script returned successfully" in text:
                 return
             if out.returncode != 0:
                 raise RuntimeError(f"sim container {self.name} died:\n{text[-2000:]}")

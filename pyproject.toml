@@ -1,0 +1,43 @@
+[project]
+name = "dronectl"
+version = "0.1.0"
+description = "PX4 offboard companion app with a SITL fault-injection harness"
+authors = [
+    { name = "rmondo", email = "ryosuke.mondo@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "mavsdk>=4.3.0",
+    "numpy>=2.5.5",
+    "pymavlink>=2.4.50",
+    "pyulog>=1.4.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[project.scripts]
+dronectl = "dronectl.cli:main"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["sim: needs the PX4 SITL docker image (slow)"]
+addopts = "-m 'not sim'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

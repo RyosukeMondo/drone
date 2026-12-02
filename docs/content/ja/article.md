@@ -3,7 +3,7 @@ title: "コンパニオンコンピュータが落ちたとき、PX4は何をす
 emoji: "🛩"
 type: "tech"
 topics: ["px4", "drone", "mavsdk", "gazebo", "python"]
-published: false
+published: true
 ---
 
 オフボード制御のコンパニオンアプリを、飛行中に10通りの方法で壊しました。
@@ -80,4 +80,6 @@ MAVSDKの `offboard.stop()` は Hold を要求します。これは、パイロ�
 - シミュレーションのみです。シリアル遅延、実機の電源断、FCのCPU負荷は再現していません。次はPixhawk系ボードでのHITLです。
 - 計画・速度（2 m/s）・注入時刻はそれぞれ1通りです。逸脱量は「速度 × 検知時間」に比例します。
 
-リポジトリ: （公開時に追記）
+- 結果ページ（全シナリオの軌跡・タイムライン・再現性）: https://ryosukemondo.github.io/drone/
+- リプレイ動画: https://ryosukemondo.github.io/drone/replay.mp4
+- リポジトリ: https://github.com/RyosukeMondo/drone

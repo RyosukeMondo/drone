@@ -1,4 +1,4 @@
-# SNS投稿案（X / LinkedIn）— 未投稿
+# SNS投稿（X / LinkedIn）
 
 ## X 1（動画つき）
 
@@ -8,6 +8,7 @@
 固まって最後の速度指令を送り続けると、検知されずに {frozen.excursion_m} m 飛んでいく。
 
 全部ULogから判定。
+https://ryosukemondo.github.io/drone/
 #PX4 #ドローン #MAVSDK
 
 ## X 2
@@ -35,3 +36,6 @@ PX4のオフボード制御で「コンパニオンが落ちたら何が起き�
 - リンク復帰時にPX4がオフボードへ戻る挙動への対策も入れました。
 
 判定ロジックは別系統のAIに敵対的レビューさせ、指摘はすべて回帰テスト化しています。
+
+結果ページ: https://ryosukemondo.github.io/drone/
+コード: https://github.com/RyosukeMondo/drone

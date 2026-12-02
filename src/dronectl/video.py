@@ -81,7 +81,7 @@ def render_video(
         ax.tick_params(colors=INK_SOFT, labelsize=9, length=0)
         ax.grid(color=GRID, lw=0.6)
         for s in ax.spines.values():
-            s.set_color(FAULT if not r.verdict["safe"] else GRID)
+            s.set_color(GRID if r.safe else FAULT)
         ax.plot([0, 0, 10, 10, 0], [0, 10, 10, 0, 0], ls=(0, (3, 3)), color=INK, alpha=0.4, lw=1)
         ax.set_title(r.name, loc="left", fontsize=15, weight=600, color=INK)
         mode_txt = ax.text(0.02, 0.03, "", transform=ax.transAxes, fontsize=12, weight=500)

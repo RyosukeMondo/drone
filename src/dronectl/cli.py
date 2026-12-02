@@ -19,21 +19,25 @@ from dronectl.verdict import Verdict
 
 
 def meets_expectation(v: Verdict, sc: Scenario) -> bool:
-    return v.safe == sc.expect_safe and v.reentered_offboard == sc.expect_reentry
+    return v.outcome == sc.expect
+
+
+def outcome_word(v: Verdict) -> str:
+    if v.outcome == "safe" and not v.robust:
+        return "marginal"
+    return v.outcome.upper() if v.outcome != "safe" else "safe"
 
 
 def render_table(rows: list[tuple[Verdict, Scenario]]) -> str:
-    cols = ["scenario", "failsafe_to", "detect_s", "drift_m", "re-entry", "safe", "expected"]
+    cols = ["scenario", "failsafe_to", "detect_s", "drift_m", "outcome", "expected", "why"]
     data = []
     for v, sc in rows:
         r = v.as_row()
-        want = "safe" if sc.expect_safe else "unsafe"
-        want += ", re-entry" if sc.expect_reentry else ""
         data.append([
             r["scenario"], r["failsafe_to"], "-" if r["detect_s"] is None else f"{r['detect_s']}",
-            f"{r['excursion_m']}", "yes" if r["reentry"] else "no",
-            ("safe" if r["robust"] else "marginal") if r["safe"] else "UNSAFE",
-            ("✓ " if meets_expectation(v, sc) else "✗ ") + want,
+            f"{r['excursion_m']}", outcome_word(v),
+            ("✓ " if meets_expectation(v, sc) else "✗ ") + sc.expect,
+            "; ".join(r["reasons"])[:60],
         ])  # fmt: skip
     widths = [max(len(c), *(len(row[i]) for row in data)) for i, c in enumerate(cols)]
 
@@ -45,7 +49,7 @@ def render_table(rows: list[tuple[Verdict, Scenario]]) -> str:
 
     out = [rule("┌", "┬", "┐"), fmt(cols), rule("├", "┼", "┤")]
     out += [fmt(row) for row in data] + [rule("└", "┴", "┘")]
-    out.append("✓ = observed safety matches the expectation  ✗ = mismatch")
+    out.append("✓ = outcome matches what a correct system should produce  ✗ = mismatch")
     return "\n".join(out)
 
 
@@ -78,7 +82,7 @@ async def run_faults(names: list[str], out: Path) -> int:
     print(table)
     (out / "summary.txt").write_text(table + "\n")
     (out / "summary.json").write_text(json.dumps(
-        [{**v.as_row(), "expected_safe": sc.expect_safe, "expected_reentry": sc.expect_reentry,
+        [{**v.as_row(), "expected": sc.expect,
           "meets_expectation": meets_expectation(v, sc)} for v, sc in rows], indent=2))  # fmt: skip
     return 0 if not errors and all(meets_expectation(v, sc) for v, sc in rows) else 1
 

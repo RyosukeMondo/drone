@@ -7,6 +7,7 @@ as a real ground station would.
 
 import json
 import math
+import queue
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -16,15 +17,19 @@ from pymavlink import mavutil
 
 from dronectl.verdict import Sample
 
+PX4_MAIN_AUTO, PX4_SUB_AUTO_LAND = 4, 6
+
 
 @dataclass
 class Observer:
     address: str = "udpin:127.0.0.1:14550"
+    vehicle_system_id: int = 1  # pinned: ignore any other MAVLink system on the host
     samples: list[Sample] = field(default_factory=list)
     _stop: threading.Event = field(default_factory=threading.Event)
     _mode: str = "?"
     _armed: bool = False
     _pos: tuple[float, float, float] = (math.nan, math.nan, math.nan)
+    _outbox: queue.Queue = field(default_factory=queue.Queue)
 
     def start(self) -> None:
         self._conn = mavutil.mavlink_connection(self.address, source_system=255)
@@ -34,6 +39,11 @@ class Observer:
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(timeout=2)
+
+    def command_land(self) -> None:
+        """Act as the ground station: switch the vehicle to Land (sent from the
+        observer thread, so pymavlink is never used concurrently)."""
+        self._outbox.put("land")
 
     @property
     def latest(self) -> Sample | None:
@@ -60,8 +70,15 @@ class Observer:
                     mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0
                 )
                 last_hb = now
-            msg = self._conn.recv_match(type=["HEARTBEAT", "LOCAL_POSITION_NED"], timeout=0.1)
-            if msg is None:
+            while not self._outbox.empty() and self._conn.target_system:
+                self._outbox.get_nowait()
+                self._conn.mav.command_long_send(
+                    self.vehicle_system_id, 1, mavutil.mavlink.MAV_CMD_DO_SET_MODE, 0,
+                    mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+                    PX4_MAIN_AUTO, PX4_SUB_AUTO_LAND, 0, 0, 0, 0,
+                )  # fmt: skip
+            msg = self._conn.recv_match(type=["HEARTBEAT", "LOCAL_POSITION_NED"], timeout=0.05)
+            if msg is None or msg.get_srcSystem() != self.vehicle_system_id:
                 continue
             if msg.get_type() == "HEARTBEAT":
                 if msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_PX4:

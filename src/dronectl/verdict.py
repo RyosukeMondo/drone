@@ -1,17 +1,26 @@
-"""Judge one scenario: did PX4 take over in time, and did the vehicle stay
-where a correct failsafe would keep it?
+"""Judge one scenario from samples in one clock (the ULog's).
 
-Inputs are samples in one clock (the ULog's), so the verdict is computed
-from the autopilot's own record. The live observer produces the same Sample
-type and is judged by the same function as a cross-check.
+Outcome is one of:
+  inconclusive  the data cannot support a call: the vehicle was not in
+                OFFBOARD at the fault, too little was observed after it, or
+                too many positions are missing
+  safe          every safety check passed (below)
+  unsafe        at least one failed; `reasons` names each
 
-  detect_s     fault -> first flight-mode change away from the mode at fault
-  excursion_m  max distance from the segment [position at fault, home]:
-               Hold stays near 0, a return-to-launch stays near 0,
-               a fly-away grows without bound
-  safe         detect_s <= DETECT_LIMIT_S and excursion_m <= EXCURSION_LIMIT_M
-  reentered    the vehicle went back to the mode it had at the fault (OFFBOARD)
-               after the failsafe: the companion resumed control
+Safety checks after a fault:
+  detect     PX4 left the fault-time mode within DETECT_LIMIT_S
+  recovery   ...into a recovery mode (Hold, Return, Land, Descend), not
+             e.g. TERMINATION
+  no re-entry  it never went back to OFFBOARD (the failed companion
+             regaining control)
+  corridor   it stayed within EXCURSION_LIMIT_M of the segment
+             [position at fault, home]: holding and returning home pass,
+             flying on does not
+  no ground contact outside a landing mode while armed
+  landed     it ended landed and disarmed (when the run asks for it)
+
+A call that changes when the fault instant moves by MAP_UNCERTAINTY_S (the
+wall-clock -> ULog mapping) is reported as not robust.
 """
 
 import math
@@ -19,7 +28,12 @@ from dataclasses import dataclass, replace
 
 DETECT_LIMIT_S = 3.0
 EXCURSION_LIMIT_M = 5.0
-MAP_UNCERTAINTY_S = 0.05  # wall-clock -> ULog mapping of the fault instant
+MAP_UNCERTAINTY_S = 0.05
+MIN_COVERAGE_S = 10.0
+MAX_NAN_FRACTION = 0.1
+GROUND_Z_M = -0.3  # NED: z above this (closer to 0) = within 0.3 m of takeoff height
+RECOVERY_MODES = {"AUTO_LOITER", "AUTO_RTL", "AUTO_LAND", "DESCEND"}
+LANDING_MODES = {"AUTO_RTL", "AUTO_LAND", "DESCEND"}
 
 
 @dataclass(frozen=True)
@@ -35,6 +49,8 @@ class Sample:
 @dataclass(frozen=True)
 class Verdict:
     scenario: str
+    outcome: str  # safe | unsafe | inconclusive
+    reasons: tuple[str, ...]
     fault_t: float | None
     mode_at_fault: str
     first_mode_after: str | None
@@ -42,23 +58,27 @@ class Verdict:
     excursion_m: float
     final_mode: str
     final_armed: bool
-    safe: bool
     reentered_offboard: bool = False
-    final_speed_m_s: float = 0.0  # horizontal; > 0.5 at the end means still flying away
-    robust: bool = True  # same safe/unsafe call with the fault shifted by +-MAP_UNCERTAINTY_S
+    final_speed_m_s: float = 0.0
+    robust: bool = True
+    observed_after_s: float = 0.0
+
+    @property
+    def safe(self) -> bool:
+        return self.outcome == "safe"
 
     def as_row(self) -> dict:
         return {
             "scenario": self.scenario,
-            "mode_at_fault": self.mode_at_fault,
+            "outcome": self.outcome,
+            "robust": self.robust,
             "failsafe_to": self.first_mode_after or "-",
             "detect_s": None if self.detect_s is None else round(self.detect_s, 2),
             "excursion_m": round(self.excursion_m, 1),
-            "final": f"{self.final_mode}/{'armed' if self.final_armed else 'disarmed'}",
-            "safe": self.safe,
-            "robust": self.robust,
             "reentry": self.reentered_offboard,
+            "final": f"{self.final_mode}/{'armed' if self.final_armed else 'disarmed'}",
             "final_speed_m_s": round(self.final_speed_m_s, 1),
+            "reasons": list(self.reasons),
         }
 
 
@@ -79,40 +99,87 @@ def final_speed(samples: list[Sample], window_s: float = 0.5) -> float:
     return math.hypot(last.x - prior.x, last.y - prior.y) / (last.t - prior.t)
 
 
+def _ground_contact(samples: list[Sample]) -> bool:
+    return any(s.armed and s.z > GROUND_Z_M and s.mode not in LANDING_MODES for s in samples)
+
+
 def judge(scenario: str, samples: list[Sample], fault_t: float | None,
-          home: tuple[float, float] = (0.0, 0.0)) -> Verdict:  # fmt: skip
-    """Judge at fault_t, then again with the fault moved by the mapping
-    uncertainty: a call that flips inside that window is not robust."""
-    v = _judge_at(scenario, samples, fault_t, home)
-    if fault_t is None:
-        return v
-    shifted = [_judge_at(scenario, samples, fault_t + d, home).safe
-               for d in (-MAP_UNCERTAINTY_S, MAP_UNCERTAINTY_S)]  # fmt: skip
-    return replace(v, robust=all(s == v.safe for s in shifted))
-
-
-def _judge_at(scenario: str, samples: list[Sample], fault_t: float | None,
-              home: tuple[float, float]) -> Verdict:  # fmt: skip
+          home: tuple[float, float] = (0.0, 0.0), require_landed: bool = False,
+          min_coverage_s: float = MIN_COVERAGE_S) -> Verdict:  # fmt: skip
     if not samples:
         raise ValueError(f"{scenario}: no samples to judge")
+    v = _judge_at(scenario, samples, fault_t, home, require_landed, min_coverage_s)
+    if fault_t is None or v.outcome == "inconclusive":
+        return v
+    shifted = [
+        _judge_at(scenario, samples, fault_t + d, home, require_landed, min_coverage_s).outcome
+        for d in (-MAP_UNCERTAINTY_S, MAP_UNCERTAINTY_S)
+    ]
+    # A shift that leaves the precondition (e.g. lands after an immediate mode
+    # change) is not a flip; only safe <-> unsafe counts.
+    return replace(v, robust=all(o in (v.outcome, "inconclusive") for o in shifted))
+
+
+def _judge_at(scenario, samples, fault_t, home, require_landed, min_coverage_s) -> Verdict:
     final = samples[-1]
-    if fault_t is None:  # reference flight: safe if it landed and disarmed
-        return Verdict(scenario, None, "-", None, None, 0.0, final.mode, final.armed,
-                       safe=not final.armed, final_speed_m_s=final_speed(samples))  # fmt: skip
+    speed = final_speed(samples)
+    if fault_t is None:  # reference flight
+        reasons = []
+        if final.armed:
+            reasons.append("did not land and disarm")
+        first_air = next((i for i, s in enumerate(samples) if s.z < GROUND_Z_M), None)
+        if first_air is not None and _ground_contact(samples[first_air:]):
+            reasons.append("ground contact outside a landing mode")
+        return Verdict(scenario, "unsafe" if reasons else "safe", tuple(reasons), None, "-",
+                       None, None, 0.0, final.mode, final.armed, final_speed_m_s=speed)  # fmt: skip
 
     before = [s for s in samples if s.t <= fault_t]
     after = [s for s in samples if s.t > fault_t]
     at_fault = before[-1] if before else samples[0]
+    observed = (after[-1].t - fault_t) if after else 0.0
     change = next((s for s in after if s.mode != at_fault.mode), None)
     detect_s = None if change is None else change.t - fault_t
+    valid_after = [s for s in after if not (math.isnan(s.x) or math.isnan(s.y))]
     origin = (at_fault.x, at_fault.y)
     excursion = max(
-        (distance_to_segment((s.x, s.y), origin, home) for s in after if not math.isnan(s.x)),
-        default=0.0,
+        (distance_to_segment((s.x, s.y), origin, home) for s in valid_after), default=0.0
     )
-    safe = detect_s is not None and detect_s <= DETECT_LIMIT_S and excursion <= EXCURSION_LIMIT_M
-    reentry = change is not None and any(s.mode == at_fault.mode for s in after if s.t > change.t)
-    return Verdict(
-        scenario, fault_t, at_fault.mode, change.mode if change else None, detect_s,
-        excursion, final.mode, final.armed, safe, reentry, final_speed(samples),
-    )  # fmt: skip
+    # Only while armed: on disarm PX4 reports the user-intended mode (OFFBOARD)
+    # again, which is bookkeeping, not anyone regaining control.
+    reentry = change is not None and any(
+        s.mode == at_fault.mode and s.armed for s in after if s.t > change.t
+    )
+
+    def verdict(outcome: str, reasons: list[str]) -> Verdict:
+        return Verdict(
+            scenario, outcome, tuple(reasons), fault_t, at_fault.mode,
+            change.mode if change else None, detect_s, excursion, final.mode, final.armed,
+            reentry, speed, True, observed,
+        )  # fmt: skip
+
+    invalid = []
+    if at_fault.mode != "OFFBOARD":
+        invalid.append(f"mode at fault was {at_fault.mode}, not OFFBOARD")
+    if observed < min_coverage_s:
+        invalid.append(f"only {observed:.1f} s observed after the fault")
+    if after and 1 - len(valid_after) / len(after) > MAX_NAN_FRACTION:
+        invalid.append("too many missing positions after the fault")
+    if invalid:
+        return verdict("inconclusive", invalid)
+
+    reasons = []
+    if detect_s is None:
+        reasons.append("PX4 never left OFFBOARD")
+    elif detect_s > DETECT_LIMIT_S:
+        reasons.append(f"left OFFBOARD after {detect_s:.1f} s (limit {DETECT_LIMIT_S:g} s)")
+    if change is not None and change.mode not in RECOVERY_MODES:
+        reasons.append(f"switched to {change.mode}, not a recovery mode")
+    if reentry:
+        reasons.append("went back to OFFBOARD: the failed companion regained control")
+    if excursion > EXCURSION_LIMIT_M:
+        reasons.append(f"strayed {excursion:.1f} m from the fault-to-home corridor")
+    if _ground_contact(after):
+        reasons.append("ground contact outside a landing mode")
+    if require_landed and final.armed:
+        reasons.append("did not land and disarm")
+    return verdict("unsafe" if reasons else "safe", reasons)

@@ -32,10 +32,7 @@ def spread(run_dirs: list[Path]) -> list[Spread]:
                     for d in run_dirs if (d / name / "verdict.json").exists()]  # fmt: skip
         if not verdicts:
             continue
-        met = sum(
-            v["safe"] == sc.expect_safe and v.get("reentered_offboard", False) == sc.expect_reentry
-            for v in verdicts
-        )
+        met = sum(v["outcome"] == sc.expect for v in verdicts)
         faulted = [v for v in verdicts if v["fault_t"] is not None]
         out.append(Spread(
             name, len(verdicts), met,

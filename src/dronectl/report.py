@@ -45,8 +45,7 @@ class Row:
     summary: str
     facts: FlightFacts
     verdict: dict  # verdict.json written by the harness: the single source of results
-    expect_safe: bool
-    expect_reentry: bool
+    expect: str
 
     @property
     def fault_s(self) -> float | None:
@@ -54,14 +53,11 @@ class Row:
 
     @property
     def safe(self) -> bool:
-        return self.verdict["safe"]
+        return self.verdict["outcome"] == "safe"
 
     @property
     def meets_expectation(self) -> bool:
-        return (
-            self.safe == self.expect_safe
-            and self.verdict.get("reentered_offboard", False) == self.expect_reentry
-        )
+        return self.verdict["outcome"] == self.expect
 
     def mode_at(self, t: float) -> str:
         return self.facts.mode_at(t)
@@ -87,8 +83,7 @@ def load_rows(run_dir: Path) -> list[Row]:
                 sc.summary,
                 load(d / "flight.ulg"),
                 json.loads((d / "verdict.json").read_text()),
-                sc.expect_safe,
-                sc.expect_reentry,
+                sc.expect,
             )
         )
     if not rows:
@@ -218,9 +213,9 @@ STILL_FLYING_M_S = 0.5
 
 
 def verdict_word(v: dict) -> str:
-    if not v["safe"]:
-        return "unsafe"
-    return "safe" if v.get("robust", True) else "marginal"
+    if v["outcome"] == "safe" and not v.get("robust", True):
+        return "marginal"
+    return v["outcome"]
 
 
 def drift_text(v: dict) -> str:

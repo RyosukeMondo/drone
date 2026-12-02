@@ -25,6 +25,17 @@ OFFBOARD = 14
 ARMING_STATE_ARMED = 2
 VEHICLE_CMD_DO_SET_MODE = 176
 PX4_MAIN_MODE_OFFBOARD = 6
+# MAVLink commands that change what the vehicle is doing (not e.g. message intervals)
+FLIGHT_COMMANDS = {
+    176: "DO_SET_MODE",
+    20: "NAV_RETURN_TO_LAUNCH",
+    21: "NAV_LAND",
+    17: "NAV_LOITER_UNLIM",
+    22: "NAV_TAKEOFF",
+    400: "COMPONENT_ARM_DISARM",
+    185: "DO_FLIGHTTERMINATION",
+    192: "DO_REPOSITION",
+}
 
 
 @dataclass
@@ -49,6 +60,7 @@ class FlightFacts:
     innovation_ratio_max: float | None  # estimator_status test ratios (pass < 1)
     signal_lost_s: float | None  # failsafe_flags.offboard_control_signal_lost rising edge
     offboard_command_s: float | None  # first vehicle_command DO_SET_MODE -> OFFBOARD
+    flight_commands: list[dict]  # flight-changing commands PX4 received: t, command, source
     params: dict[str, float]  # failsafe-relevant parameters at boot
 
     @property
@@ -174,12 +186,22 @@ def load(path: Path) -> FlightFacts:
     params = {k: init[k] for k in FAILSAFE_PARAMS if k in init}
 
     cmd_s = None
+    mode_cmds: list[dict] = []
     vc = _topic(ulog, "vehicle_command")
     if vc is not None:
+        flight = np.isin(np.asarray(vc["command"]), list(FLIGHT_COMMANDS))
+        for i in np.flatnonzero(flight):
+            mode_cmds.append({
+                "t": float(sec(vc["timestamp"][i:i + 1])[0]),
+                "command": FLIGHT_COMMANDS[int(vc["command"][i])],
+                "param2": float(vc["param2"][i]), "param3": float(vc["param3"][i]),
+                "source_system": int(vc["source_system"][i]),
+                "source_component": int(vc["source_component"][i]),
+            })  # fmt: skip
         hits = sec(vc["timestamp"])[
             (np.asarray(vc["command"]) == VEHICLE_CMD_DO_SET_MODE)
             & (np.asarray(vc["param2"]) == PX4_MAIN_MODE_OFFBOARD)
         ]
         cmd_s = float(hits[0]) if hits.size else None
     return FlightFacts(path, track, modes, armed, setpoint_t, exit_s, last_sp, gap, vib, ratio,
-                       lost_s, cmd_s, params)  # fmt: skip
+                       lost_s, cmd_s, mode_cmds, params)  # fmt: skip

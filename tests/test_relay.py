@@ -16,32 +16,40 @@ class Sink(asyncio.DatagramProtocol):
         self.addr = addr
 
 
-async def test_forwards_both_ways_and_cut_drops():
+async def endpoint():
     loop = asyncio.get_running_loop()
-    app_t, app = await loop.create_datagram_endpoint(Sink, local_addr=("127.0.0.1", 0))
-    app_port = app_t.get_extra_info("sockname")[1]
-    relay = UdpRelay(px4_side_port=0, app_side_port=app_port)
-    await relay.start()
-    px4_port = relay._px4.transport.get_extra_info("sockname")[1]
-    px4_t, px4 = await loop.create_datagram_endpoint(Sink, local_addr=("127.0.0.1", 0))
+    t, p = await loop.create_datagram_endpoint(Sink, local_addr=("127.0.0.1", 0))
+    return t, p, t.get_extra_info("sockname")[1]
 
-    px4_t.sendto(b"hb", ("127.0.0.1", px4_port))
+
+async def test_forwards_both_ways_cuts_and_rejects_foreign_senders():
+    app_t, app, app_port = await endpoint()
+    px4_t, px4, px4_port = await endpoint()
+    evil_t, _, _ = await endpoint()
+    relay = UdpRelay(px4_side_port=0, app_side_port=app_port, px4_peer_port=px4_port)
+    await relay.start()
+    relay_port = relay._px4.transport.get_extra_info("sockname")[1]
+
+    px4_t.sendto(b"hb", ("127.0.0.1", relay_port))
     await asyncio.sleep(0.05)
     assert app.got == [b"hb"]
     app_t.sendto(b"sp", app.addr)
     await asyncio.sleep(0.05)
     assert px4.got == [b"sp"]
 
-    relay.cut()
-    px4_t.sendto(b"lost", ("127.0.0.1", px4_port))
+    evil_t.sendto(b"spoof", ("127.0.0.1", relay_port))
     await asyncio.sleep(0.05)
-    assert app.got == [b"hb"]
-    assert relay.dropped == 1
+    assert app.got == [b"hb"] and relay.foreign == 1
+
+    relay.cut()
+    px4_t.sendto(b"lost", ("127.0.0.1", relay_port))
+    await asyncio.sleep(0.05)
+    assert app.got == [b"hb"] and relay.dropped == 1
 
     relay.restore()
-    px4_t.sendto(b"back", ("127.0.0.1", px4_port))
+    px4_t.sendto(b"back", ("127.0.0.1", relay_port))
     await asyncio.sleep(0.05)
     assert app.got[-1] == b"back"
-    for t in (app_t, px4_t):
+    for t in (app_t, px4_t, evil_t):
         t.close()
     relay.close()

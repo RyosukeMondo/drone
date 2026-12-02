@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from dronectl.harness import SCENARIOS
+from dronectl.repeat import spread
 from dronectl.ulog import FlightFacts, load
 
 MODE_COLOR = {
@@ -213,6 +214,23 @@ def timeline_svg(
 # ── page ─────────────────────────────────────────────────────────────────────
 
 
+STILL_FLYING_M_S = 0.5
+
+
+def verdict_word(v: dict) -> str:
+    if not v["safe"]:
+        return "unsafe"
+    return "safe" if v.get("robust", True) else "marginal"
+
+
+def drift_text(v: dict) -> str:
+    if v["fault_t"] is None:
+        return "–"
+    if v.get("final_speed_m_s", 0) > STILL_FLYING_M_S:
+        return f"≥ {v['excursion_m']:.0f} m, still {v['final_speed_m_s']:.1f} m/s"
+    return f"{v['excursion_m']:.1f} m"
+
+
 def _mode_label(mode: str | None) -> str:
     return "–" if mode is None else MODE_LABEL.get(mode, mode)
 
@@ -225,19 +243,19 @@ def render_page(rows: list[Row], template: Path, narrative: dict[str, str]) -> s
     tiles, table = [], []
     for r in rows:
         v = r.verdict
-        word = "safe" if r.safe else "unsafe"
+        word = verdict_word(v)
         tiles.append(
-            f'<figure class="tile {"" if r.safe else "bad"}">{track_svg(r)}'
+            f'<figure class="tile {"" if word == "safe" else "bad"}">{track_svg(r)}'
             f"<figcaption><b>{escape(r.name)}</b><span>{escape(r.summary)}</span></figcaption>"
             "</figure>"
         )
         table.append(
             "<tr>"
             f"<th scope=row>{escape(r.name)}</th>"
-            f"<td>{_fmt(r.signal_lost_after_s, ' s', 2)}</td>"
-            f"<td>{_fmt(v['detect_s'], ' s', 2)}</td>"
+            f"<td>{_fmt(r.signal_lost_after_s, ' s')}</td>"
+            f"<td>{_fmt(v['detect_s'], ' s')}</td>"
             f"<td>{escape(_mode_label(v['first_mode_after']))}</td>"
-            f"<td>{_fmt(v['excursion_m'] if v['fault_t'] else None, ' m')}</td>"
+            f"<td>{drift_text(v)}</td>"
             f"<td>{'yes' if v.get('reentered_offboard') else 'no'}</td>"
             f'<td class="{word}">{word}</td>'
             f"<td>{'as expected' if r.meets_expectation else 'differs'}</td>"
@@ -258,12 +276,37 @@ def render_page(rows: list[Row], template: Path, narrative: dict[str, str]) -> s
     return html
 
 
-def build_report(run_dir: Path, out_dir: Path | None = None) -> Path:
+def repeat_table(run_dirs: list[Path]) -> str:
+    def rng(r, unit):
+        if r is None:
+            return "–"
+        lo, hi = r
+        return f"{lo:.2f}{unit}" if abs(hi - lo) < 0.005 else f"{lo:.2f} to {hi:.2f}{unit}"
+
+    body = "".join(
+        f"<tr><th scope=row>{escape(s.scenario)}</th>"
+        f'<td class="{"safe" if s.met == s.runs else "unsafe"}">{s.met} of {s.runs}</td>'
+        f"<td>{rng(s.detect_s, ' s')}</td><td>{rng(s.drift_m, ' m')}</td></tr>"
+        for s in spread(run_dirs)
+    )
+    return (
+        f"<h2>Repeatability across {len(run_dirs)} runs</h2>"
+        "<p>The whole matrix was run again from fresh containers. A behaviour that "
+        "happened once is an anecdote; these ranges are what the page claims.</p>"
+        '<div class="scroll"><table><thead><tr><th scope=col>Scenario</th>'
+        "<th scope=col>Runs as expected</th><th scope=col>Leaves offboard</th>"
+        f"<th scope=col>Drift off course</th></tr></thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def build_report(run_dir: Path, out_dir: Path | None = None,
+                 also: list[Path] | None = None) -> Path:  # fmt: skip
     rows = load_rows(run_dir)
     out_dir = out_dir or run_dir / "report"
     out_dir.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent / "templates"
     narrative = json.loads((here / "narrative.json").read_text())
+    narrative["REPEAT"] = repeat_table([run_dir, *(also or [])]) if also else ""
     (out_dir / "index.html").write_text(render_page(rows, here / "report.html", narrative))
     shutil.copytree(here / "fonts", out_dir / "fonts", dirs_exist_ok=True)
     print(f"report: {out_dir / 'index.html'}")

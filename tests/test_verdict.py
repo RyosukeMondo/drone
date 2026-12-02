@@ -77,3 +77,22 @@ def test_reentry_into_offboard_is_flagged():
     v = judge("link_cut", s, fault_t=1.0)
     assert v.reentered_offboard
     assert not judge("x", s[:2], fault_t=1.0).reentered_offboard
+
+
+def test_verdict_near_the_limit_is_not_robust():
+    # Flies east at 2 m/s in OFFBOARD until t=4 s, then holds at y=8 m.
+    # With home at the origin, excursion = 8 - 2 * t_fault (exactly).
+    s = track([(k / 100, "OFFBOARD", True, 0, 0.02 * k) for k in range(400)]
+              + [(4.0 + k / 100, "AUTO_LOITER", True, 0, 8.0) for k in range(100)])  # fmt: skip
+    near = judge("x", s, fault_t=1.52, home=(0, 0))  # 4.96 m: safe, but 1.47 s gives 5.06 m
+    assert near.safe
+    assert near.excursion_m == pytest.approx(4.96, abs=0.02)
+    assert not near.robust
+    clear = judge("x", s, fault_t=2.5, home=(0, 0))  # 3.0 m either way
+    assert clear.safe and clear.robust
+
+
+def test_final_speed_reports_a_vehicle_still_flying():
+    s = track([(t / 10, "OFFBOARD", True, 0, 0.2 * t) for t in range(0, 30)])
+    v = judge("frozen", s, fault_t=0.5, home=(0, 0))
+    assert v.final_speed_m_s == pytest.approx(2.0, rel=0.05)

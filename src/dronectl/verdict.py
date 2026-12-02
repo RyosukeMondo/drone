@@ -15,10 +15,11 @@ type and is judged by the same function as a cross-check.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 DETECT_LIMIT_S = 3.0
 EXCURSION_LIMIT_M = 5.0
+MAP_UNCERTAINTY_S = 0.05  # wall-clock -> ULog mapping of the fault instant
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,8 @@ class Verdict:
     final_armed: bool
     safe: bool
     reentered_offboard: bool = False
+    final_speed_m_s: float = 0.0  # horizontal; > 0.5 at the end means still flying away
+    robust: bool = True  # same safe/unsafe call with the fault shifted by +-MAP_UNCERTAINTY_S
 
     def as_row(self) -> dict:
         return {
@@ -53,7 +56,9 @@ class Verdict:
             "excursion_m": round(self.excursion_m, 1),
             "final": f"{self.final_mode}/{'armed' if self.final_armed else 'disarmed'}",
             "safe": self.safe,
+            "robust": self.robust,
             "reentry": self.reentered_offboard,
+            "final_speed_m_s": round(self.final_speed_m_s, 1),
         }
 
 
@@ -66,14 +71,34 @@ def distance_to_segment(p: tuple[float, float], a: tuple[float, float],
     return math.hypot(p[0] - (ax + u * dx), p[1] - (ay + u * dy))
 
 
+def final_speed(samples: list[Sample], window_s: float = 0.5) -> float:
+    last = samples[-1]
+    prior = next((s for s in reversed(samples) if last.t - s.t >= window_s), None)
+    if prior is None:
+        return 0.0
+    return math.hypot(last.x - prior.x, last.y - prior.y) / (last.t - prior.t)
+
+
 def judge(scenario: str, samples: list[Sample], fault_t: float | None,
           home: tuple[float, float] = (0.0, 0.0)) -> Verdict:  # fmt: skip
+    """Judge at fault_t, then again with the fault moved by the mapping
+    uncertainty: a call that flips inside that window is not robust."""
+    v = _judge_at(scenario, samples, fault_t, home)
+    if fault_t is None:
+        return v
+    shifted = [_judge_at(scenario, samples, fault_t + d, home).safe
+               for d in (-MAP_UNCERTAINTY_S, MAP_UNCERTAINTY_S)]  # fmt: skip
+    return replace(v, robust=all(s == v.safe for s in shifted))
+
+
+def _judge_at(scenario: str, samples: list[Sample], fault_t: float | None,
+              home: tuple[float, float]) -> Verdict:  # fmt: skip
     if not samples:
         raise ValueError(f"{scenario}: no samples to judge")
     final = samples[-1]
     if fault_t is None:  # reference flight: safe if it landed and disarmed
         return Verdict(scenario, None, "-", None, None, 0.0, final.mode, final.armed,
-                       safe=not final.armed)  # fmt: skip
+                       safe=not final.armed, final_speed_m_s=final_speed(samples))  # fmt: skip
 
     before = [s for s in samples if s.t <= fault_t]
     after = [s for s in samples if s.t > fault_t]
@@ -89,5 +114,5 @@ def judge(scenario: str, samples: list[Sample], fault_t: float | None,
     reentry = change is not None and any(s.mode == at_fault.mode for s in after if s.t > change.t)
     return Verdict(
         scenario, fault_t, at_fault.mode, change.mode if change else None, detect_s,
-        excursion, final.mode, final.armed, safe, reentry,
+        excursion, final.mode, final.armed, safe, reentry, final_speed(samples),
     )  # fmt: skip

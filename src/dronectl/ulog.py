@@ -23,6 +23,8 @@ NAV_STATE = {
 }  # fmt: skip
 OFFBOARD = 14
 ARMING_STATE_ARMED = 2
+VEHICLE_CMD_DO_SET_MODE = 176
+PX4_MAIN_MODE_OFFBOARD = 6
 
 
 @dataclass
@@ -39,13 +41,14 @@ class FlightFacts:
     track: Track
     modes: list[tuple[float, str]]  # (t_s, nav_state name) at each change
     armed: list[tuple[float, bool]]  # (t_s, armed) at each change
-    setpoint_t: np.ndarray  # timestamps of trajectory_setpoint messages
+    setpoint_t: np.ndarray  # timestamps of offboard_control_mode (the offboard stream)
     offboard_exit_s: float | None  # first time nav_state left OFFBOARD
     last_setpoint_before_exit_s: float | None
     max_setpoint_gap_s: float  # largest gap in the stream while in OFFBOARD
     vibration_max: float | None  # accel_vibration_metric, m/s^2
     innovation_ratio_max: float | None  # estimator_status test ratios (pass < 1)
     signal_lost_s: float | None  # failsafe_flags.offboard_control_signal_lost rising edge
+    offboard_command_s: float | None  # first vehicle_command DO_SET_MODE -> OFFBOARD
     params: dict[str, float]  # failsafe-relevant parameters at boot
 
     @property
@@ -66,12 +69,19 @@ class FlightFacts:
             for t, x, y, z in zip(tr.t, tr.x, tr.y, tr.z, strict=True)
         ]
 
-    def fault_time(self, offboard_started_wall: float, fault_wall: float) -> float | None:
-        """Map a wall-clock fault instant into ULog time via the OFFBOARD entry,
-        which both clocks record (companion event vs. vehicle_status)."""
-        if self.offboard_entered_s is None:
+    def fault_time(self, anchor_wall: float, fault_wall: float) -> float | None:
+        """Map a wall-clock instant into ULog time.
+
+        Anchor: the companion's OFFBOARD set-mode command, stamped by the
+        companion just before sending (anchor_wall) and logged by PX4 on
+        receipt (vehicle_command). Falls back to the OFFBOARD entry.
+        """
+        anchor = self.offboard_command_s
+        if anchor is None:
+            anchor = self.offboard_entered_s
+        if anchor is None:
             return None
-        return self.offboard_entered_s + (fault_wall - offboard_started_wall)
+        return anchor + (fault_wall - anchor_wall)
 
 
 def _state_at(changes, t):
@@ -119,7 +129,9 @@ def load(path: Path) -> FlightFacts:
         if not armed or armed[-1][1] != value:
             armed.append((float(t), value))
 
-    sp = _topic(ulog, "trajectory_setpoint")
+    # Setpoint stream: offboard_control_mode is published only from the offboard
+    # link; trajectory_setpoint is also produced by PX4's own modes (RTL, ...).
+    sp = _topic(ulog, "offboard_control_mode")
     setpoint_t = sec(sp["timestamp"]) if sp is not None else np.array([])
 
     entered = next((t for t, m in modes if m == "OFFBOARD"), None)
@@ -160,6 +172,14 @@ def load(path: Path) -> FlightFacts:
 
     init = ulog.initial_parameters
     params = {k: init[k] for k in FAILSAFE_PARAMS if k in init}
-    return FlightFacts(
-        path, track, modes, armed, setpoint_t, exit_s, last_sp, gap, vib, ratio, lost_s, params,
-    )  # fmt: skip
+
+    cmd_s = None
+    vc = _topic(ulog, "vehicle_command")
+    if vc is not None:
+        hits = sec(vc["timestamp"])[
+            (np.asarray(vc["command"]) == VEHICLE_CMD_DO_SET_MODE)
+            & (np.asarray(vc["param2"]) == PX4_MAIN_MODE_OFFBOARD)
+        ]
+        cmd_s = float(hits[0]) if hits.size else None
+    return FlightFacts(path, track, modes, armed, setpoint_t, exit_s, last_sp, gap, vib, ratio,
+                       lost_s, cmd_s, params)  # fmt: skip

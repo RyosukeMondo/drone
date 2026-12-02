@@ -74,6 +74,7 @@
   tbody th { font-weight: 600; }
   td.unsafe { color: var(--fault); font-weight: 600; }
   td.safe { color: var(--land); font-weight: 600; }
+  td.marginal { color: var(--hold); font-weight: 600; }
   .scroll { overflow-x: auto; }
 
   .timeline { width: 100%; height: auto; display: block; margin-top: 8px; }
@@ -124,11 +125,13 @@
     <tbody>{{TABLE}}</tbody>
   </table>
   </div>
-  <p class="note">Safe means PX4 left offboard within 3 s of the fault, and the vehicle never strayed more than 5 m from the straight line between where it was at the fault and home. Holding in place and returning home both pass; flying on does not.</p>
+  <p class="note">Safe means PX4 left offboard within 3 s of the fault, and the vehicle never strayed more than 5 m from the straight line between where it was at the fault and home. Holding in place and returning home both pass; flying on does not. A verdict that flips when the fault instant is moved by 50 ms, the uncertainty of the clock mapping, is shown as marginal.</p>
 
   <h2>Flight mode around the fault</h2>
   <p>Each bar is one flight, coloured by the mode PX4 was in. The red line is the fault.</p>
   <div class="scroll">{{TIMELINE}}</div>
+
+  {{REPEAT}}
 
   {{FINDINGS}}
 

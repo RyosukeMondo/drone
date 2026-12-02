@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 FAULT_AFTER_OFFBOARD_S = 7.0  # mid second leg: vehicle is moving east at 2 m/s
 OBSERVE_AFTER_FAULT_S = 25.0
+HEARTBEAT_PERIOD_S = 1.0
 
 
 class SetupError(RuntimeError):
@@ -171,12 +172,17 @@ def judge_run(name: str, out: Path, observed: list, fault_wall: float | None) ->
         events.setdefault(e["event"], e["t"])
     fault_s = None
     if fault_wall is not None:
-        fault_s = facts.fault_time(events["offboard_started"], fault_wall)
+        anchor_wall = events.get("offboard_requested", events["offboard_started"])
+        fault_s = facts.fault_time(anchor_wall, fault_wall)
     samples = facts.samples()
     verdict = judge(name, samples, fault_s, home=(samples[0].x, samples[0].y))
     cross = judge(name, observed, fault_wall) if observed else None
-    agree = cross is None or _same_mode(cross.first_mode_after, verdict.first_mode_after)
+    agree = cross is None or (
+        _same_mode(cross.first_mode_after, verdict.first_mode_after)
+        and _same_timing(cross.detect_s, verdict.detect_s)
+    )
     record = asdict(verdict) | {
+        "fault_wall": fault_wall,  # raw input, kept so the run can be re-judged
         "fault_ulog_s": fault_s,
         "observer": None if cross is None else asdict(cross),
         "observer_agrees": agree,
@@ -186,6 +192,14 @@ def judge_run(name: str, out: Path, observed: list, fault_wall: float | None) ->
         log.warning("%s: observer saw %s, ULog says %s", name,
                     cross.first_mode_after, verdict.first_mode_after)  # fmt: skip
     return verdict
+
+
+def _same_timing(observer_s: float | None, ulog_s: float | None) -> bool:
+    """The observer learns the mode from the 1 Hz HEARTBEAT, so it may lag the
+    ULog by up to one period (plus scheduling slack), but never lead it much."""
+    if observer_s is None or ulog_s is None:
+        return observer_s is None and ulog_s is None
+    return -0.2 <= observer_s - ulog_s <= HEARTBEAT_PERIOD_S + 0.2
 
 
 def _same_mode(observer_mode: str | None, ulog_mode: str | None) -> bool:

@@ -136,6 +136,10 @@ async def fly(args) -> int:
         event("takeoff_done")
 
         await offboard.set_velocity_ned(VelocityNedYaw(0, 0, 0, 0))
+        # Clock anchor: PX4 logs this command (vehicle_command 176, OFFBOARD), so
+        # the harness can map wall-clock fault times into ULog time over one
+        # localhost hop instead of an ack round trip.
+        event("offboard_requested")
         await offboard.start()
         event("offboard_started")
 
@@ -195,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--side", type=float, default=10.0)
     p.add_argument("--speed", type=float, default=2.0)
     p.add_argument("--hardened", action="store_true")
-    p.add_argument("--watchdog-s", type=float, default=0.5)
+    p.add_argument("--watchdog-s", type=float, default=0.25)  # 5 missed 20 Hz periods
     p.add_argument("--link-timeout-s", type=float, default=0.5)
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)

@@ -32,7 +32,7 @@ def render_table(rows: list[tuple[Verdict, Scenario]]) -> str:
         data.append([
             r["scenario"], r["failsafe_to"], "-" if r["detect_s"] is None else f"{r['detect_s']}",
             f"{r['excursion_m']}", "yes" if r["reentry"] else "no",
-            "safe" if r["safe"] else "UNSAFE",
+            ("safe" if r["robust"] else "marginal") if r["safe"] else "UNSAFE",
             ("✓ " if meets_expectation(v, sc) else "✗ ") + want,
         ])  # fmt: skip
     widths = [max(len(c), *(len(row[i]) for row in data)) for i, c in enumerate(cols)]
@@ -93,6 +93,13 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("report", help="ULog analysis and plots for a run directory")
     r.add_argument("run_dir", type=Path)
     r.add_argument("--no-video", action="store_true", help="skip the MP4 replay")
+    r.add_argument(
+        "--also",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="more run dirs of the same matrix, for the repeatability table",
+    )
     sub.add_parser("list", help="list scenarios")
     args = p.parse_args(argv)
     logging.basicConfig(
@@ -111,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(run_faults(args.scenarios, args.out))
     from dronectl.report import build_report
 
-    page = build_report(args.run_dir)
+    page = build_report(args.run_dir, also=args.also)
     if not args.no_video:
         from dronectl.video import render_video
 

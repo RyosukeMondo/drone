@@ -50,6 +50,24 @@ def render_video(
         fontsize=15,
         color=INK_SOFT,
     )
+    legend = [
+        ("Offboard: companion in control", MODE_COLOR["OFFBOARD"]),
+        ("Hold: PX4 failsafe", MODE_COLOR["AUTO_LOITER"]),
+        ("Return to launch: PX4 failsafe", MODE_COLOR["AUTO_RTL"]),
+        ("Land", MODE_COLOR["AUTO_LAND"]),
+        ("x  fault injected", FAULT),
+    ]
+    x = 0.04
+    for label, color in legend:
+        fig.text(
+            x,
+            0.012,
+            "— " + label if not label.startswith("x") else label,
+            color=color,
+            fontsize=13,
+            weight=500,
+        )
+        x += 0.012 * len(label) + 0.03
     clock = fig.text(0.96, 0.94, "", fontsize=26, ha="right", color=INK, weight=500)
     axes, artists = [], []
     for k, r in enumerate(rows):

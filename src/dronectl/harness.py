@@ -150,13 +150,15 @@ def judge_run(sc: Scenario, out: Path, observed: list, fault_wall: float | None,
 
     cross = judge(sc.name, observed, fault_wall, home=home) if observed else None
     agree = cross is not None and (
-        _same_mode(cross.first_mode_after, verdict.first_mode_after)
+        cross.first_mode_after == verdict.first_mode_after
+        and cross.outcome == verdict.outcome
         and _same_timing(cross.detect_s, verdict.detect_s)
     )
     if not agree and verdict.outcome != "inconclusive":
         why = ("no observer samples" if cross is None else
-               f"observer saw {cross.first_mode_after} after {cross.detect_s} s, "
-               f"ULog {verdict.first_mode_after} after {verdict.detect_s} s")  # fmt: skip
+               f"observer: {cross.outcome}, {cross.first_mode_after} after {cross.detect_s} s; "
+               f"ULog: {verdict.outcome}, {verdict.first_mode_after} "
+               f"after {verdict.detect_s} s")  # fmt: skip
         log.warning("%s: %s", sc.name, why)
         verdict = Verdict(**{**asdict(verdict), "outcome": "inconclusive",
                              "reasons": (*verdict.reasons, why)})  # fmt: skip
@@ -187,9 +189,3 @@ def _same_timing(observer_s: float | None, ulog_s: float | None) -> bool:
     if observer_s is None or ulog_s is None:
         return observer_s is None and ulog_s is None
     return -0.2 <= observer_s - ulog_s <= HEARTBEAT_PERIOD_S + 0.2
-
-
-def _same_mode(observer_mode: str | None, ulog_mode: str | None) -> bool:
-    """pymavlink names PX4 modes without the AUTO_ prefix (RTL vs AUTO_RTL)."""
-    norm = {"AUTO_LOITER": "LOITER", "AUTO_RTL": "RTL", "AUTO_LAND": "LAND"}
-    return norm.get(ulog_mode, ulog_mode) == norm.get(observer_mode, observer_mode)

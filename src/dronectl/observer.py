@@ -19,6 +19,15 @@ from dronectl.verdict import Sample
 
 PX4_MAIN_AUTO, PX4_SUB_AUTO_LAND = 4, 6
 
+# pymavlink drops PX4's AUTO_ prefix; judge both sources in PX4's own names
+_PYMAVLINK_TO_PX4 = {"LOITER": "AUTO_LOITER", "RTL": "AUTO_RTL", "LAND": "AUTO_LAND",
+                     "TAKEOFF": "AUTO_TAKEOFF", "MISSION": "AUTO_MISSION"}  # fmt: skip
+
+
+def px4_mode_name(pymavlink_mode: str) -> str:
+    """PX4 nav_state name (as in the ULog) for a pymavlink mode string."""
+    return _PYMAVLINK_TO_PX4.get(pymavlink_mode, pymavlink_mode)
+
 
 @dataclass
 class Observer:
@@ -84,7 +93,7 @@ class Observer:
                 if msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_PX4:
                     continue
                 self._conn.target_system = msg.get_srcSystem()
-                self._mode = mavutil.mode_string_v10(msg)
+                self._mode = px4_mode_name(mavutil.mode_string_v10(msg))
                 self._armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
             else:
                 self._pos = (msg.x, msg.y, msg.z)

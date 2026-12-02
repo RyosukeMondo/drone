@@ -7,6 +7,7 @@ entry, which both clocks record) and the expected outcome.
 
 import json
 import math
+import re
 import shutil
 from dataclasses import dataclass
 from html import escape
@@ -294,15 +295,52 @@ def repeat_table(run_dirs: list[Path]) -> str:
     )
 
 
+TOKEN = re.compile(r"\{([a-z_]+)\.([A-Za-z_]+)\}")
+
+
+def resolve_numbers(text: str, rows: list[Row]) -> str:
+    """Replace {scenario.field} / {params.NAME} with values from this run, so
+    prose never carries a number the data does not."""
+    by_name = {r.name: r for r in rows}
+
+    def value(m: re.Match) -> str:
+        scope, key = m.group(1), m.group(2)
+        if scope == "params":
+            return f"{rows[0].facts.params[key]:g}"
+        if scope not in by_name:
+            raise KeyError(f"narrative names scenario {scope!r}, not in this run")
+        v = by_name[scope].verdict[key]
+        if v is None:
+            raise ValueError(f"narrative uses {scope}.{key}, which is empty in this run")
+        return f"{v:.0f}" if key == "excursion_m" and v >= 20 else f"{v:.1f}"
+
+    return TOKEN.sub(value, text)
+
+
+def render_content(content_dir: Path, rows: list[Row], out_dir: Path) -> list[Path]:
+    """Render every *.tmpl.md under content_dir with this run's numbers."""
+    written = []
+    for tmpl in sorted(content_dir.rglob("*.tmpl.md")):
+        dest = out_dir / tmpl.relative_to(content_dir).with_name(tmpl.name.replace(".tmpl", ""))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(resolve_numbers(tmpl.read_text(), rows))
+        written.append(dest)
+    return written
+
+
 def build_report(run_dir: Path, out_dir: Path | None = None,
-                 also: list[Path] | None = None) -> Path:  # fmt: skip
+                 also: list[Path] | None = None, content: Path | None = None) -> Path:  # fmt: skip
     rows = load_rows(run_dir)
     out_dir = out_dir or run_dir / "report"
     out_dir.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent / "templates"
-    narrative = json.loads((here / "narrative.json").read_text())
+    narrative = {k: resolve_numbers(v, rows) for k, v in
+                 json.loads((here / "narrative.json").read_text()).items()}  # fmt: skip
     narrative["REPEAT"] = repeat_table([run_dir, *(also or [])]) if also else ""
     (out_dir / "index.html").write_text(render_page(rows, here / "report.html", narrative))
     shutil.copytree(here / "fonts", out_dir / "fonts", dirs_exist_ok=True)
+    if content is not None:
+        for p in render_content(content, rows, out_dir / "content"):
+            print(f"content: {p}")
     print(f"report: {out_dir / 'index.html'}")
     return out_dir / "index.html"

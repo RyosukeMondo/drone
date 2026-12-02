@@ -17,5 +17,5 @@ sim-image:                     ## build PX4 v1.17 SITL + Gazebo Harmonic image
 faults:                        ## run the full fault matrix against SITL (~6 min)
 	rm -rf $(RUN) && uv run dronectl faults --out $(RUN)
 
-report:                        ## ULog analysis, plots, page and video for $(RUN)
-	uv run dronectl report $(RUN)
+report:                        ## page, video and posts for $(RUN) (+ $(ALSO) for repeatability)
+	uv run dronectl report $(RUN) --content content $(if $(ALSO),--also $(ALSO))

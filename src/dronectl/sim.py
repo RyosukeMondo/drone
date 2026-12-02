@@ -35,7 +35,8 @@ class SimContainer:
             "run", "-d", "--rm", "--network", "host", "--name", self.name,
             # host network shares gz-transport discovery: isolate each sim
             "-e", f"GZ_PARTITION={self.name}", "-e", "GZ_IP=127.0.0.1",
-            "-v", f"{self.log_dir.resolve()}:{LOG_DIR_IN_CONTAINER}",
+            # log to RAM, not the host disk: host I/O stalls cause logger dropouts
+            "--tmpfs", f"{LOG_DIR_IN_CONTAINER}:mode=1777,size=512m",
             self.image,
         )  # fmt: skip
         log.info("sim %s started (%s)", self.name, self.image)
@@ -62,9 +63,21 @@ class SimContainer:
         return out.stdout + out.stderr
 
     def stop(self) -> None:
-        """Stop PX4 cleanly so the ULog is closed, then hand the files to the host user."""
-        _docker("exec", self.name, "chown", "-R", f"{os.getuid()}:{os.getgid()}",
-                LOG_DIR_IN_CONTAINER, check=False)  # fmt: skip
+        """Close the ULog, copy the logs out of the container's tmpfs, then stop it."""
+        try:
+            self.shell("logger stop")
+        except subprocess.CalledProcessError as e:
+            log.warning("logger stop failed (log may be truncated): %s", e.stderr)
+        # docker cp cannot read tmpfs mounts; stream a tar through exec instead
+        tar = subprocess.run(
+            ["docker", "exec", self.name, "tar", "-C", LOG_DIR_IN_CONTAINER, "-cf", "-", "."],
+            capture_output=True, check=False,
+        )  # fmt: skip
+        if tar.returncode != 0:
+            log.error("reading logs from %s failed: %s", self.name, tar.stderr.decode())
+        else:
+            subprocess.run(["tar", "-C", str(self.log_dir), "-xf", "-", "--no-same-owner"],
+                           input=tar.stdout, check=True)  # fmt: skip
         _docker("stop", "-t", "15", self.name, check=False)
 
     def ulogs(self) -> list[Path]:

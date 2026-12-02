@@ -97,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("report", help="ULog analysis and plots for a run directory")
     r.add_argument("run_dir", type=Path)
     r.add_argument("--no-video", action="store_true", help="skip the MP4 replay")
+    r.add_argument("--content", type=Path, help="dir of *.tmpl.md posts to fill with numbers")
     r.add_argument(
         "--also",
         type=Path,
@@ -122,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(run_faults(args.scenarios, args.out))
     from dronectl.report import build_report
 
-    page = build_report(args.run_dir, also=args.also)
+    page = build_report(args.run_dir, also=args.also, content=args.content)
     if not args.no_video:
         from dronectl.video import render_video
 

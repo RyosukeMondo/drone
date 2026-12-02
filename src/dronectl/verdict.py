@@ -3,7 +3,8 @@
 Outcome is one of:
   inconclusive  the data cannot support a call: the vehicle was not in
                 OFFBOARD at the fault, too little was observed after it, or
-                too many positions are missing
+                too many positions are missing,
+                or the log has a hole (dropout) around or after the fault
   safe          every safety check passed (below)
   unsafe        at least one failed; `reasons` names each
 
@@ -31,6 +32,7 @@ EXCURSION_LIMIT_M = 5.0
 MAP_UNCERTAINTY_S = 0.05
 MIN_COVERAGE_S = 10.0
 MAX_NAN_FRACTION = 0.1
+MAX_GAP_S = 0.5  # longest hole in the track the judge accepts (logger dropout)
 GROUND_Z_M = -0.3  # NED: z above this (closer to 0) = within 0.3 m of takeoff height
 RECOVERY_MODES = {"AUTO_LOITER", "AUTO_RTL", "AUTO_LAND", "DESCEND"}
 LANDING_MODES = {"AUTO_RTL", "AUTO_LAND", "DESCEND"}
@@ -99,6 +101,12 @@ def final_speed(samples: list[Sample], window_s: float = 0.5) -> float:
     return math.hypot(last.x - prior.x, last.y - prior.y) / (last.t - prior.t)
 
 
+def _largest_gap(samples: list[Sample]) -> tuple[float, float]:
+    """Longest interval between consecutive samples, and where it starts."""
+    gaps = [(b.t - a.t, a.t) for a, b in zip(samples, samples[1:], strict=False)]
+    return max(gaps, default=(0.0, 0.0))
+
+
 def _ground_contact(samples: list[Sample]) -> bool:
     return any(s.armed and s.z > GROUND_Z_M and s.mode not in LANDING_MODES for s in samples)
 
@@ -164,6 +172,9 @@ def _judge_at(scenario, samples, fault_t, home, require_landed, min_coverage_s) 
         invalid.append(f"only {observed:.1f} s observed after the fault")
     if after and 1 - len(valid_after) / len(after) > MAX_NAN_FRACTION:
         invalid.append("too many missing positions after the fault")
+    gap, gap_t = _largest_gap([at_fault, *after])
+    if gap > MAX_GAP_S:
+        invalid.append(f"log has a {gap:.2f} s hole at {gap_t:.1f} s (logger dropout)")
     if invalid:
         return verdict("inconclusive", invalid)
 

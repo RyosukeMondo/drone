@@ -29,7 +29,7 @@ def test_hold_then_land_is_safe_and_robust():
 
 def test_return_to_launch_is_not_penalised_for_flying_home():
     s = dense(0, 1, "OFFBOARD", 10, 10) + [
-        Sample(1 + k, "AUTO_RTL", True, 10 - k, 10 - k, AIR) for k in range(11)
+        Sample(1 + k / 10, "AUTO_RTL", True, 10 - k / 10, 10 - k / 10, AIR) for k in range(101)
     ]
     v = judge("link_cut", s, fault_t=0.5, home=(0, 0))
     assert v.excursion_m == pytest.approx(0, abs=1e-9)
@@ -135,3 +135,14 @@ def test_immediate_takeover_stays_robust():
          + [Sample(12, "AUTO_LAND", False, 0, 0, 0.0)])  # fmt: skip
     v = judge("pilot_takeover", s, fault_t=1.0, require_landed=True)
     assert v.outcome == "safe" and v.robust
+
+
+def test_dropout_spanning_the_fault_is_inconclusive():
+    # Real case (final-1/process_kill): a 2.4 s logger dropout covered the
+    # fault, so the last sample before it put the "position at fault" 3 m
+    # from where the vehicle really was, and the corridor was wrong.
+    s = (dense(0, 19.7, "OFFBOARD", 0, 0) + dense(21.0, 40, "AUTO_RTL", 0, 0, z=-0.1)
+         + [Sample(40, "AUTO_RTL", False, 0, 0, 0.0)])  # fmt: skip
+    v = judge("process_kill", s, fault_t=20.7, require_landed=True)
+    assert v.outcome == "inconclusive"
+    assert any("hole" in r for r in v.reasons)

@@ -72,7 +72,11 @@ def timeline_silent(rows: list[Row]) -> plt.Figure:
 
 
 def _restore_s(naive: Row) -> float:
-    """The link is back when PX4 re-enters Offboard (the restore instant is not logged)."""
+    """Link restore instant recorded by the harness, relative to the fault."""
+    return naive.verdict["restored_wall"] - naive.verdict["fault_wall"]
+
+
+def _reentry_s(naive: Row) -> float:
     return next(a for a, _, m in mode_segments(naive, LO, HI) if a > 1 and m == "OFFBOARD")
 
 
@@ -86,8 +90,9 @@ def timeline_reentry(rows: list[Row]) -> plt.Figure:
     for y, n in ((1, "link_cut"), (0, "link_cut_hardened")):
         draw_strip(ax, by[n], y, LO, HI)
         row_label(ax, y, n, DESC[n])
-    ax.plot([t_back, t_back], [1.17, 1.4], color=INK, lw=1, zorder=5)
-    label(ax, t_back + 0.2, 1.4, "リンク復帰 → オフボードに戻る", ha="left", va="bottom",
+    t_in = _reentry_s(by["link_cut"])
+    ax.plot([t_in, t_in], [1.17, 1.4], color=INK, lw=1, zorder=5)
+    label(ax, t_in + 0.2, 1.4, "リンク復帰 → オフボードに戻る", ha="left", va="bottom",
           weight=500)  # fmt: skip
     land = next((c for c in by["link_cut"].facts.flight_commands
                  if c["command"] == "NAV_LAND"), None)  # fmt: skip
@@ -131,5 +136,8 @@ def timeline_takeover(rows: list[Row]) -> plt.Figure:
             label(ax, t + 0.3, y - 0.5, f"{who}: {c['command']}", ha="left", va="center",
                   weight=500, color=INK if gcs else FAULT)  # fmt: skip
         n_comp = sum(c["source_system"] != 255 for c in cmds)
-        label(ax, hi, y - 0.5, f"コンパニオンの指令 {n_comp}件", ha="right", color=INK2, size=8)
+        sp = float(r.facts.setpoint_t[-1]) - r.fault_s
+        note = f"コンパニオン: モード指令 {n_comp}件\n速度Setpointは {sp:.1f} s まで送信"
+        label(ax, hi, y - 0.5, note,
+              ha="right", color=INK2, size=8, linespacing=1.4)  # fmt: skip
     return fig

@@ -66,7 +66,7 @@ def architecture() -> plt.Figure:
     label(ax, 51.5, 5.2, "verdict.json", size=7.5, color=INK2)
     ax.plot([35, 15, 15], [62.5, 62.5, 60], color=FAULT, lw=1.6, zorder=3)
     arrow(ax, (15, 61), (15, 59.05), color=FAULT, lw=1.6)
-    label(ax, 1, 66.5, "故障注入: SIGTERM / SIGKILL / SIGUSR1・2", color=FAULT, weight=500,
+    label(ax, 1, 66.5, "故障注入: SIGTERM / SIGKILL / SIGUSR1/2", color=FAULT, weight=500,
           ha="left")  # fmt: skip
     return fig
 
@@ -85,22 +85,27 @@ def failsafe(params: dict[str, float]) -> plt.Figure:
     dy, dh = 31, 14
     ax.fill([cx, cx + 25, cx, cx - 25], [dy + dh, dy + dh / 2, dy, dy + dh / 2], fc=WHITE,
             ec=taken, lw=1.8, zorder=2)  # fmt: skip
-    label(ax, cx, dy + dh / 2 + 2.4, "RCは使えるか?", weight=500)
+    label(ax, cx, dy + dh / 2 + 2.4, "RC/ジョイスティックはあるか?", weight=500)
     label(
-        ax, cx, dy + dh / 2 - 2.6, f"COM_RC_IN_MODE = {p['COM_RC_IN_MODE']}", size=7.5, color=INK2
+        ax,
+        cx,
+        dy + dh / 2 - 2.6,
+        f"COM_RC_IN_MODE = {p['COM_RC_IN_MODE']}",
+        size=7.5,
+        color=INK2,
     )
-    label(ax, cx + 1.5, dy - 5, "いいえ (この構成はRCなし)", ha="left", color=taken, weight=500)
+    label(ax, cx + 1.5, dy - 5, "いいえ (どちらも未接続)", ha="left", color=taken, weight=500)
     arrow(ax, (cx, dy), (cx, 21), color=taken, lw=1.8)
     arrow(ax, (cx + 25, dy + dh / 2), (73, dy + dh / 2), color=muted, ls=(0, (4, 3)), lw=1.2)
     label(ax, 66, dy + dh / 2 + 2.2, "はい", color=muted, weight=500)
-    _node(ax, 73, dy + dh / 2 - 5.5, 26, 11, "Position", "RCで操縦を続ける", ec=muted,
+    _node(ax, 73, dy + dh / 2 - 5.5, 26, 11, "Position", "手動で操縦を続ける", ec=muted,
           ls=(0, (4, 3)), lw=1.2, tc=muted)  # fmt: skip
-    _node(ax, cx - w / 2, 10, w, 11, "RC喪失時の動作",
+    _node(ax, cx - w / 2, 10, w, 11, "手動操縦喪失時の動作",
           f"NAV_RCL_ACT = {p['NAV_RCL_ACT']}", ec=taken, lw=1.8)  # fmt: skip
     arrow(ax, (cx, 10), (cx, 6.4), color=taken, lw=1.8)
     box(ax, cx - 14, -1, 28, 7.4, fc=MODE_COLOR["AUTO_RTL"], ec=MODE_COLOR["AUTO_RTL"], r=3.5)
     label(ax, cx, 2.7, "Return (帰還)", weight=500, color=WHITE)
-    label(ax, 99, -0.5, "出典: PX4 v1.17.0 commander/failsafe/failsafe.cpp:664", size=7.5,
+    label(ax, 99, -0.5, "出典: PX4 v1.17.0 failsafe.cpp checkModeFallback()", size=7.5,
           color=INK2, ha="right")  # fmt: skip
     return fig
 

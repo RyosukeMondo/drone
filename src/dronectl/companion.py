@@ -41,6 +41,9 @@ from dronectl.watchdog import Watchdog
 log = logging.getLogger("companion")
 SETPOINT_HZ = 20
 
+PLAN_ALTITUDE_M = 5.0  # the square's altitude above home
+PLAN_SIDE_M = 10.0
+
 
 def event(name: str, **fields) -> None:
     """One JSON line per milestone on stdout; the harness parses these."""
@@ -200,8 +203,8 @@ async def fly(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--address", default="udpin://0.0.0.0:14541")
-    p.add_argument("--altitude", type=float, default=5.0)
-    p.add_argument("--side", type=float, default=10.0)
+    p.add_argument("--altitude", type=float, default=PLAN_ALTITUDE_M)
+    p.add_argument("--side", type=float, default=PLAN_SIDE_M)
     p.add_argument("--speed", type=float, default=2.0)
     p.add_argument("--hardened", action="store_true")
     p.add_argument("--link-timeout-s", type=float, default=0.5)

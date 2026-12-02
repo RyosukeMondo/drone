@@ -5,6 +5,7 @@ the log (never typed).
   dronectl render3d runs/final-1 --out docs/content/ja/img
 """
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from dronectl.render3d import (  # noqa: E402
     FAULT,
     INSET_H,
     INSET_W,
+    PLAN,
     WIDE_H,
     WIDE_W,
     Actor,
@@ -37,7 +39,8 @@ INK, INK2, RULE = "#15212C", "#5B6B78", "#D5DDE2"
 MODE_JA = {"OFFBOARD": "オフボード (コンパニオンが操縦)", "AUTO_RTL": "Return (帰還)",
            "AUTO_LOITER": "Hold (その場で停止)", "AUTO_LAND": "Land (着陸)",
            "AUTO_TAKEOFF": "Takeoff (離陸)"}  # fmt: skip
-GAP, CAPTION_H, LEGEND_H = 24, 124, 56
+GAP, CAPTION_H, LEGEND_H = 24, 150, 100
+FS_LABEL, FS_LEGEND, FS_TITLE, FS_CAPTION = 20, 19, 22, 19  # px at 2x: >= 9.5 px at 680
 
 
 @dataclass
@@ -98,7 +101,7 @@ def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) 
         tip = (uv[0] + i.badge[0], uv[1] + i.badge[1])
         ax.plot([uv[0], tip[0]], [uv[1], tip[1]], color=INK, lw=1.5)
         _badge(ax, tip, "AB"[k])
-    _legend(ax, _modes_present(scene), WIDE_H + 18)
+    _legend(ax, _modes_present(scene), WIDE_H + 26)
     y0 = WIDE_H + LEGEND_H + GAP
     for k, i in enumerate(scene.insets):
         x0 = k * (INSET_W + (WIDE_W - n * INSET_W) / max(n - 1, 1))
@@ -108,8 +111,8 @@ def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) 
                                    fill=False, ec=RULE, lw=1))  # fmt: skip
         _badge(ax, (x0 + 30, y0 + 30), "AB"[k])
         panel = describe(scene.actors[i.actor])
-        ax.text(x0, y0 + INSET_H + 16, titles[k], va="top", fontsize=17, weight=500)
-        ax.text(x0, y0 + INSET_H + 46, "\n".join(panel.lines), va="top", fontsize=14,
+        ax.text(x0, y0 + INSET_H + 16, titles[k], va="top", fontsize=FS_TITLE, weight=500)
+        ax.text(x0, y0 + INSET_H + 52, "\n".join(panel.lines), va="top", fontsize=FS_CAPTION,
                 color=INK2, linespacing=1.5)  # fmt: skip
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=100, facecolor="white")
@@ -122,21 +125,31 @@ def _label(ax, scene: Scene, lab: Label) -> None:
     if uv is None:
         raise ValueError(f"{scene.name}: label {lab.text!r} anchor is behind the camera")
     at = (uv[0] + lab.offset[0], uv[1] + lab.offset[1])
-    ax.annotate(lab.text, xy=uv, xytext=at, fontsize=15, color=INK, ha="center", va="center",
+    ax.annotate(lab.text, xy=uv, xytext=at, fontsize=FS_LABEL, color=INK, ha="center", va="center",
                 bbox={"boxstyle": "round,pad=0.4", "fc": "white", "ec": RULE, "lw": 1},
                 arrowprops={"arrowstyle": "-", "color": INK2, "lw": 1.2,
                             "shrinkA": 0, "shrinkB": 3})  # fmt: skip
 
 
 def _legend(ax, modes: list[str], y: float) -> None:
-    x = 4
-    for m in modes:
-        ax.plot([x, x + 34], [y + 10, y + 10], color=MODE_COLOR.get(m, OTHER), lw=5,
-                solid_capstyle="butt")  # fmt: skip
-        t = ax.text(x + 44, y + 10, MODE_JA[m], va="center", fontsize=14, color=INK2)
-        x += 44 + _text_width(ax, t) + 30
-    ax.plot([x + 8], [y + 10], "o", color=FAULT, ms=9)
-    ax.text(x + 22, y + 10, "故障を注入した位置", va="center", fontsize=14, color=INK2)
+    """Swatches for the modes drawn, the plan and the fault; wraps to a second row."""
+    items = [(MODE_COLOR.get(m, OTHER), "line", MODE_JA[m]) for m in modes]
+    items += [(PLAN, "dash", "計画した正方形"), (FAULT, "dot", "故障を注入した位置")]
+    x, row_h = 4, 40
+    for color, kind, text in items:
+        t = ax.text(x + 44, y, text, va="center", fontsize=FS_LEGEND, color=INK2)
+        w = 44 + _text_width(ax, t) + 30
+        if x + w > WIDE_W and x > 4:
+            t.remove()
+            x, y = 4, y + row_h
+            t = ax.text(x + 44, y, text, va="center", fontsize=FS_LEGEND, color=INK2)
+        if kind == "line":
+            ax.plot([x, x + 34], [y, y], color=color, lw=5, solid_capstyle="butt")
+        elif kind == "dash":
+            ax.plot([x, x + 34], [y, y], color=color, lw=2, ls=(0, (3, 2)))
+        else:
+            ax.plot([x + 17], [y], "o", color=color, ms=10)
+        x += w
 
 
 def _text_width(ax, t) -> float:
@@ -164,8 +177,11 @@ def scene_frozen(run: Path, after_s: float = 18.0) -> tuple[Scene, list[str]]:
                                            badge=(-44, 10))],
                labels=[Label("ホーム", (0, 0, 0), (-70, 30)),
                        Label("ここでハング", fault, (-110, -60))])  # fmt: skip
-    return sc, ["素朴な実装: ハングしても最後の速度指令のまま飛び続ける",
-                "スーパーバイザあり: 0.25 s で強制終了 → PX4 が帰還"]  # fmt: skip
+    ev = {e["event"]: e["t"] for e in map(json.loads, filter(None, (
+        run / "frozen_hardened" / "companion.jsonl").read_text().splitlines()))}  # fmt: skip
+    trip = ev["watchdog_trip"] - ev["hang_injected"]
+    return sc, ["素朴な実装: 最後の速度指令のまま飛び続ける",
+                f"スーパーバイザあり: {trip:.2f} s 後に kill → 帰還"]  # fmt: skip
 
 
 def scene_silent(run: Path) -> tuple[Scene, list[str]]:
@@ -202,7 +218,7 @@ def scene_reentry(run: Path) -> tuple[Scene, list[str]]:
     sc = Scene("reentry_3d", [a, b], framed(pts, -120, 22), extent=(-10, 20, -10, 20),
                trail_r=0.1,
                labels=[Label(f"リンク復帰 (高度 {alt_back:.0f} m) → オフボードに戻り、"
-                             "古い計画の続きを飛ぶ", a.position(back), (330, 90)),
+                             "計画の続きへ", a.position(back), (250, 90)),
                        Label(f"素朴な実装: ホームから {da:.0f} m に着陸", land_a, (-200, 40)),
                        Label(f"対策版: Return のままホームから {db:.0f} m に着陸", land_b,
                              (290, -70))])  # fmt: skip

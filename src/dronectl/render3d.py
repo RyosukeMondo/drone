@@ -19,8 +19,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from dronectl.companion import PLAN_ALTITUDE_M, PLAN_SIDE_M
 from dronectl.report import MODE_COLOR, OTHER, Row
 from dronectl.scene3d import (
+    LANDED_Z_M,
     Camera,
     Flight,
     box_visual,
@@ -35,7 +37,7 @@ from dronectl.sim import IMAGE
 SIM_DIR = Path(__file__).resolve().parents[2] / "sim"
 MODELS = "/px4/Tools/simulation/gz/models"
 FAULT = "#C2312F"
-GROUND, GRID, PLAN, SHADOW = "#F3F5F6", "#B9C4CC", "#6F7E8A", "#A9B4BC"
+GROUND, GRID, PLAN, SHADOW = "#F3F5F6", "#B9C4CC", "#6F7E8A", "#DCE2E6"
 WIDE_W, WIDE_H, INSET_W, INSET_H = 1360, 766, 664, 420
 
 
@@ -106,7 +108,9 @@ def trail(actor: Actor, radius: float, step_m: float = 0.2) -> tuple[list[str], 
     for i in range(int(airborne[0]) + 1, len(f.t)):
         if f.t[i] > actor.t_end:
             break
-        if np.linalg.norm(f.pos[i] - f.pos[keep[-1]]) >= step_m:
+        # keep every mode change, so a segment never spans two modes
+        moved = np.linalg.norm(f.pos[i] - f.pos[keep[-1]]) >= step_m
+        if moved or r.mode_at(float(f.t[i])) != r.mode_at(float(f.t[keep[-1]])):
             keep.append(i)
     tubes, shadows = [], []
     for k, (i, j) in enumerate(zip(keep, keep[1:], strict=False)):
@@ -202,10 +206,7 @@ WORLD_HEAD = """<?xml version="1.0"?>
 
 def world_sdf(scene: Scene, cameras: dict[str, Camera], trail_r: float) -> str:
     models = [ground(scene.extent)]
-    cruise = float(
-        np.median([np.median(a.flight.pos[a.flight.pos[:, 2] > 2, 2]) for a in scene.actors])
-    )
-    models.append(plan_square(round(cruise, 2), trail_r * 0.45))
+    models.append(plan_square(PLAN_ALTITUDE_M + LANDED_Z_M, trail_r * 0.45, PLAN_SIDE_M))
     for k, a in enumerate(scene.actors):
         tubes, shadows = trail(a, trail_r)
         models += [static_model(f"trail{k}", tubes), static_model(f"shadow{k}", shadows)]

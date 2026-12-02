@@ -32,6 +32,9 @@ from dronectl.verdict import EXCURSION_LIMIT_M
 EXCURSION_AXIS_M = 8.0
 RUN_DY = (-0.16, 0.0, 0.16)  # vertical offsets so repeated runs do not overprint
 ROW_NOTE = {"nominal": "故障なし"}
+# rows whose mode change was commanded, not a failsafe detecting anything
+COMMANDED = {"clean_exit": "自ら Hold を要求", "pilot_takeover": "地上局の指令",
+             "pilot_takeover_hardened": "地上局の指令"}  # fmt: skip
 
 
 def _verdicts(run_dirs: list[Path]) -> dict[str, list[dict]]:
@@ -69,7 +72,9 @@ def _detect_panel(ax, vs: dict[str, list[dict]], loss: float, ys: dict[str, floa
         for k, v in enumerate(vs[n]):
             if v["detect_s"] is not None:
                 _dot(ax, v["detect_s"], y + RUN_DY[k % 3], v)
-    ax.set_xlabel("検知までの時間 (s)  ※故障注入からPX4が離脱するまで")
+        if n in COMMANDED:
+            label(ax, 0.17, y, f"({COMMANDED[n]})", ha="left", size=7.5, color=INK2)
+    ax.set_xlabel("Offboard を離れるまで (s)")
 
 
 def _excursion_panel(ax, vs: dict[str, list[dict]], ys: dict[str, float]) -> None:
@@ -78,6 +83,9 @@ def _excursion_panel(ax, vs: dict[str, list[dict]], ys: dict[str, float]) -> Non
     label(ax, EXCURSION_LIMIT_M + 0.1, len(ys) - 0.1, f"上限 {EXCURSION_LIMIT_M:g} m", ha="left",
           size=7.5, color=INK2)  # fmt: skip
     for n, y in ys.items():
+        if n in ROW_NOTE:  # no fault, so no fault-to-home corridor to measure against
+            label(ax, 0.04, y, "対象外", ha="left", color=INK2, weight=500)
+            continue
         ex = [v["excursion_m"] for v in vs[n]]
         if ex and min(ex) > EXCURSION_AXIS_M:
             arrow(ax, (EXCURSION_AXIS_M - 1.6, y), (EXCURSION_AXIS_M - 0.02, y), color=FAULT)
@@ -86,7 +94,7 @@ def _excursion_panel(ax, vs: dict[str, list[dict]], ys: dict[str, float]) -> Non
             continue
         for k, v in enumerate(vs[n]):
             _dot(ax, v["excursion_m"], y + RUN_DY[k % 3], v)
-    ax.set_xlabel("コースからの逸脱 (m)")
+    ax.set_xlabel("故障位置–ホーム線分からの最大距離 (m)")
 
 
 def matrix(run_dirs: list[Path]) -> plt.Figure:
@@ -115,8 +123,15 @@ def matrix(run_dirs: list[Path]) -> plt.Figure:
             label(a, -0.03, y - 0.29, "(危険を再現)", ha="right", size=7.5, color=INK2,
                   transform=a.get_yaxis_transform())  # fmt: skip
     runs = max(map(len, vs.values()))
-    fig.text(0.985, 0.06, f"● 安全判定  ○ 危険判定  (各行 {runs} 回の実行)", ha="right",
-             va="bottom", fontsize=7.5, color=INK2)  # fmt: skip
+    key = fig.add_axes((0.55, 0.02, 0.435, 0.06))
+    key.set_axis_off()
+    key.set_xlim(0, 1)
+    key.set_ylim(0, 1)
+    _dot(key, 0.03, 0.5, {"outcome": "safe"})
+    label(key, 0.06, 0.5, "安全判定", ha="left", size=7.5, color=INK2)
+    _dot(key, 0.25, 0.5, {"outcome": "unsafe"})
+    label(key, 0.28, 0.5, "危険判定", ha="left", size=7.5, color=INK2)
+    label(key, 1.0, 0.5, f"各行 {runs} 回の実行", ha="right", size=7.5, color=INK2)
     return fig
 
 

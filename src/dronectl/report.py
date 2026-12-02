@@ -332,7 +332,7 @@ def resolve_numbers(text: str, rows: list[Row]) -> str:
         v = by_name[scope].verdict[key]
         if v is None:
             raise ValueError(f"narrative uses {scope}.{key}, which is empty in this run")
-        return f"{v:.0f}" if key == "excursion_m" and v >= 20 else f"{v:.1f}"
+        return f"{v:.1f}"
 
     return TOKEN.sub(value, text)
 

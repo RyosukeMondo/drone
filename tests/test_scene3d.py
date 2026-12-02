@@ -71,3 +71,26 @@ def test_flat_material_is_linearised_so_the_render_shows_the_design_colour():
     m = material("#2B62A6", glow=1)
     r = srgb_to_linear(0x2B / 255)
     assert f"<emissive>{r:.3f}" in m and "<diffuse>0 0 0 1</diffuse>" in m
+
+
+def test_trail_segments_never_span_two_modes():
+    """A brief mode (e.g. 1 s of Hold) inside a 0.2 m step must still show."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from dronectl.render3d import trail
+    from dronectl.scene3d import Flight
+
+    t = np.arange(0, 10, 0.1)
+    pos = np.stack([t * 0.01, 0 * t, 0 * t + 5], axis=1)  # crawling: 1 cm per sample
+    modes = lambda s: "OFFBOARD" if s < 4 else ("AUTO_LOITER" if s < 5 else "AUTO_LAND")  # noqa: E731
+    row = SimpleNamespace(mode_at=modes)
+    flight = Flight(t, pos, t, np.tile([1.0, 0, 0, 0], (len(t), 1)))
+    a = SimpleNamespace(flight=flight, row=row, t_end=9.9)
+    tubes, _ = trail(a, 0.1)
+    from dronectl.report import MODE_COLOR
+    from dronectl.scene3d import material
+
+    hold = material(MODE_COLOR["AUTO_LOITER"], glow=1)
+    assert any(hold in v for v in tubes), "the 1 s Hold vanished from the trail"

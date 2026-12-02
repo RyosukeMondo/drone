@@ -2,6 +2,9 @@
 # Start PX4 SITL with a headless Gazebo Harmonic world.
 # Env: PX4_SIM_MODEL (default gz_x500), PX4_GZ_WORLD (default "default").
 set -euo pipefail
+# Logs land on a host bind mount: keep them deletable by the host user even
+# when the container is killed before the harness can chown them.
+umask 0000
 export HEADLESS=1
 export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
 export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"

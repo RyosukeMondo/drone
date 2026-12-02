@@ -28,6 +28,7 @@ MODE_COLOR = {
     "AUTO_TAKEOFF": "#8A99A6",
 }
 MODE_LABEL = {
+    "DISARMED": "Landed",
     "OFFBOARD": "Offboard",
     "AUTO_LOITER": "Hold",
     "AUTO_LAND": "Land",
@@ -60,7 +61,19 @@ class Row:
     def meets_expectation(self) -> bool:
         return self.verdict["outcome"] == self.expect
 
+    def disarm_after_fault_s(self) -> float | None:
+        """Seconds from the fault to the first disarm after it, if any."""
+        if self.fault_s is None:
+            return None
+        return next((t - self.fault_s for t, armed in self.facts.armed
+                     if t > self.fault_s and not armed), None)  # fmt: skip
+
     def mode_at(self, t: float) -> str:
+        """Flight mode, or DISARMED once landed after the fault (PX4 then reports
+        the user-intended mode, which would read as the companion back in control)."""
+        disarm = self.disarm_after_fault_s()
+        if disarm is not None and t >= self.fault_s + disarm:
+            return "DISARMED"
         return self.facts.mode_at(t)
 
     @property
@@ -163,7 +176,7 @@ def track_svg(r: Row, size: int = 220, half_m: float = 12.0) -> str:
 def timeline_svg(
     rows: list[Row], width: int = 800, before_s: float = 5.0, after_s: float = 25.0
 ) -> str:
-    label_w, bar_h, gap = 130, 16, 10
+    label_w, bar_h, gap = 180, 16, 10
     plot_w = width - label_w - 30  # room for the last tick label
     height = len(rows) * (bar_h + gap) + 30
 
@@ -188,14 +201,18 @@ def timeline_svg(
         out.append(f'<text x="0" y="{y + bar_h - 3}" class="rowlabel">{escape(r.name)}</text>')
         if r.fault_s is None:
             out.append(
-                f'<text x="{label_w}" y="{y + bar_h - 3}" class="tick">'
+                f'<text x="{x(0) + 6:.1f}" y="{y + bar_h - 3}" class="tick">'
                 "no fault: reference flight</text>"
             )
             continue
+        # After disarm PX4 reports the user-intended mode again; that is not
+        # flight, so each bar ends at the disarm.
+        end = r.disarm_after_fault_s()
+        end = r.facts.track.t[-1] - r.fault_s if end is None else end
         bounds = [(t - r.fault_s, m) for t, m in r.facts.modes]
         for i, (t, m) in enumerate(bounds):
-            t_next = bounds[i + 1][0] if i + 1 < len(bounds) else r.facts.track.t[-1] - r.fault_s
-            a, b = max(t, -before_s), min(t_next, after_s)
+            t_next = bounds[i + 1][0] if i + 1 < len(bounds) else end
+            a, b = max(t, -before_s), min(t_next, end, after_s)
             if b <= a:
                 continue
             out.append(
@@ -203,6 +220,9 @@ def timeline_svg(
                 f'fill="{MODE_COLOR.get(m, OTHER)}">'
                 f"<title>{escape(m)}</title></rect>"
             )
+        if end < after_s - 2:
+            out.append(f'<text x="{x(end) + 6:.1f}" y="{y + bar_h - 3}" class="tick">'
+                       "landed, disarmed</text>")  # fmt: skip
     out.append("</svg>")
     return "".join(out)
 

@@ -38,7 +38,7 @@
   .note { color: var(--ink-soft); font-size: 15px; }
   a { color: var(--offboard); text-underline-offset: 3px; }
   a:focus-visible { outline: 2px solid var(--offboard); outline-offset: 2px; }
-  code { font-size: 0.92em; }
+  code { font-size: 0.92em; font-variant-ligatures: none; }
 
   /* the matrix: one top-view per scenario, same 24 m frame */
   .tiles {
@@ -125,7 +125,7 @@
     <tbody>{{TABLE}}</tbody>
   </table>
   </div>
-  <p class="note">Safe means PX4 left offboard within 3 s of the fault, and the vehicle never strayed more than 5 m from the straight line between where it was at the fault and home. Holding in place and returning home both pass; flying on does not. A verdict that flips when the fault instant is moved by 50 ms, the uncertainty of the clock mapping, is shown as marginal.</p>
+  <p class="note">Safe means every check passed: PX4 left offboard within 3 s of the fault, into Hold, Return or Land; it never went back to offboard while armed; the vehicle stayed within 5 m of the straight line from where it was at the fault to home; it touched the ground only while landing; and, where the run asks for it, it ended landed and disarmed. Holding in place and returning home both pass; flying on does not. Inconclusive means the data cannot support a call (a hole in the log, too short a record, or the independent ground-station observer disagreeing with the log). A verdict that flips when the fault instant is moved by 50 ms, the uncertainty of the clock mapping, is shown as marginal.</p>
 
   <h2>Flight mode around the fault</h2>
   <p>Each bar is one flight, coloured by the mode PX4 was in. The red line is the fault.</p>
@@ -136,29 +136,34 @@
   {{FINDINGS}}
 
   <h2>How it is tested</h2>
-  <p>Each scenario gets a fresh PX4 v1.17.0 SITL with Gazebo Harmonic in a container. The companion app flies a 10 m square with offboard velocity setpoints through MAVSDK. Seven seconds in, the harness injects one failure. A separate observer on the ground-station link, sharing no code with the companion, records what PX4 does.</p>
-  <svg class="topology" viewBox="0 0 900 270" role="img" aria-label="Test topology: companion app, harness with relay and observer, PX4 SITL in a container">
+  <p>Each scenario gets a fresh PX4 v1.17.0 SITL with Gazebo Harmonic in a container. The companion app flies a 10 m square with offboard velocity setpoints through MAVSDK. Seven seconds in, the harness injects one failure; in hardened runs a supervisor process watches the app's decision loop. A separate observer on the ground-station link, sharing no code with the companion, records what PX4 does.</p>
+  <svg class="topology" viewBox="0 0 900 282" role="img" aria-label="Test topology: companion app, harness with relay and observer, PX4 SITL in a container">
     <g><rect x="10" y="30" width="200" height="86" rx="3"/>
       <text x="26" y="58">Companion app</text>
       <text x="26" y="80" class="soft">MAVSDK v4, 20 Hz setpoints</text>
-      <text x="26" y="98" class="soft">watchdog, yield on takeover</text></g>
+      <text x="26" y="98" class="soft">yields when it loses PX4</text></g>
+    <g><rect x="10" y="150" width="200" height="70" rx="3"/>
+      <text x="26" y="176">Supervisor</text>
+      <text x="26" y="198" class="soft">kills a loop stalled 0.25 s</text></g>
+    <path d="M110 116 V150"/><text x="118" y="138" class="soft">kick per loop</text>
     <g class="judge"><rect x="330" y="30" width="220" height="190" rx="3"/>
       <text x="346" y="58">Harness (the judge)</text>
       <text x="346" y="92">UDP relay</text>
       <text x="346" y="110" class="soft">cuts the link on demand</text>
       <text x="346" y="160">Observer</text>
-      <text x="346" y="178" class="soft">pymavlink, sends GCS heartbeat</text></g>
+      <text x="346" y="178" class="soft">pymavlink, the ground station;</text>
+      <text x="346" y="196" class="soft">commands Land on takeover</text></g>
     <g><rect x="680" y="30" width="210" height="190" rx="3"/>
       <text x="696" y="58">PX4 v1.17.0 SITL</text>
       <text x="696" y="80" class="soft">Gazebo Harmonic, x500</text>
       <text x="696" y="98" class="soft">headless, CPU only</text>
       <text x="696" y="200" class="soft">writes the ULog</text></g>
     <path d="M210 100 H330"/><text x="224" y="92" class="soft">UDP 14541</text>
-    <path d="M550 100 H680"/><text x="562" y="92" class="soft">UDP 14540 offboard</text>
-    <path class="cut" d="M609 108 l10 -18"/>
-    <path d="M680 170 H550"/><text x="562" y="162" class="soft">UDP 14550 GCS</text>
-    <path d="M110 116 V250 H440 V220"/>
-    <text x="126" y="244" class="soft">fault signals: SIGTERM, SIGKILL, SIGUSR1 (hang)</text>
+    <path d="M550 100 H680"/><text x="562" y="92" class="soft">UDP 14540</text>
+    <path class="cut" d="M650 108 l10 -18"/>
+    <path d="M680 170 H550"/><text x="562" y="162" class="soft">UDP 14550</text>
+    <path d="M210 185 H260 V250 H440 V220"/>
+    <text x="270" y="270" class="soft">faults: SIGTERM, SIGKILL, SIGUSR1/2 (hang)</text>
   </svg>
 
   <h2>Configuration under test</h2>

@@ -38,7 +38,9 @@ def render_video(
 ) -> Path:
     rows = load_rows(run_dir)
     n = len(rows)
-    cols = 4 if n > 6 else 3
+    cols = 3 if n <= 6 else min(5, math.ceil(n / 2))
+    grid_rows = math.ceil(n / cols)
+    col_w, row_h = 0.92 / cols, 0.80 / grid_rows  # panels live in y 0.07..0.87
     plt.rcParams.update({"font.family": "IBM Plex Sans", "font.size": 13})
     fig = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor=PAPER)
     fig.text(0.04, 0.94, "When the companion computer fails", fontsize=30, weight=600, color=INK)
@@ -58,20 +60,17 @@ def render_video(
         ("x  fault injected", FAULT),
     ]
     x = 0.04
+    renderer = fig.canvas.get_renderer()
     for label, color in legend:
-        fig.text(
-            x,
-            0.012,
-            "— " + label if not label.startswith("x") else label,
-            color=color,
-            fontsize=13,
-            weight=500,
-        )
-        x += 0.012 * len(label) + 0.03
+        text = "— " + label if not label.startswith("x") else label
+        t = fig.text(x, 0.012, text, color=color, fontsize=13, weight=500)
+        x += t.get_window_extent(renderer).width / fig.bbox.width + 0.025  # measured, not guessed
     clock = fig.text(0.96, 0.94, "", fontsize=26, ha="right", color=INK, weight=500)
     axes, artists = [], []
     for k, r in enumerate(rows):
-        ax = fig.add_axes([0.04 + (k % cols) * 0.235, 0.47 - (k // cols) * 0.40, 0.2, 0.34])
+        c, rr = k % cols, k // cols
+        ax = fig.add_axes([0.04 + c * col_w, 0.07 + (grid_rows - 1 - rr) * row_h,
+                           col_w * 0.86, row_h * 0.84])  # fmt: skip
         ax.set_xlim(-7, 17)
         ax.set_ylim(-7, 17)
         ax.set_aspect("equal")

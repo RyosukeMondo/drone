@@ -1,0 +1,223 @@
+"""Article figures from the Gazebo re-render: a wide view of the logged flight
+with lettered markers, close-ups of each vehicle, and captions computed from
+the log (never typed).
+
+  dronectl render3d runs/final-1 --out docs/content/ja/img
+"""
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from dronectl.render3d import (  # noqa: E402
+    FAULT,
+    INSET_H,
+    INSET_W,
+    WIDE_H,
+    WIDE_W,
+    Actor,
+    Inset,
+    Label,
+    Scene,
+    actor,
+    framed,
+    render_scene,
+)
+from dronectl.report import MODE_COLOR, OTHER, Row, load_rows  # noqa: E402
+from dronectl.scene3d import LANDED_Z_M  # noqa: E402
+
+INK, INK2, RULE = "#15212C", "#5B6B78", "#D5DDE2"
+MODE_JA = {"OFFBOARD": "オフボード (コンパニオンが操縦)", "AUTO_RTL": "Return (帰還)",
+           "AUTO_LOITER": "Hold (その場で停止)", "AUTO_LAND": "Land (着陸)",
+           "AUTO_TAKEOFF": "Takeoff (離陸)"}  # fmt: skip
+GAP, CAPTION_H, LEGEND_H = 24, 124, 56
+
+
+@dataclass
+class Panel:
+    """What a close-up caption says, read from the log at the actor's end time."""
+
+    title: str
+    lines: list[str]
+
+
+def describe(a: Actor) -> Panel:
+    x, y, z = a.position()
+    mode = a.row.mode_at(a.t_end)
+    since = a.t_end - a.row.fault_s
+    alt = max(z - LANDED_Z_M, 0.0)
+    lines = [f"故障から {since:.0f} s 後: ホームから {math.hypot(x, y):.0f} m, 高度 {alt:.0f} m"]
+    if mode == "DISARMED":
+        lines.append("着陸してディスアーム済み")
+    else:
+        lines.append(f"モード: {MODE_JA.get(mode, mode)}")
+    return Panel("", lines)
+
+
+def _font() -> None:
+    plt.rcParams.update({"font.family": ["IBM Plex Sans", "Noto Sans CJK JP"],
+                         "text.color": INK})  # fmt: skip
+
+
+def _badge(ax, xy, letter: str, size: float = 15) -> None:
+    ax.text(*xy, letter, ha="center", va="center", fontsize=size, weight=600, color="white",
+            bbox={"boxstyle": "circle,pad=0.32", "fc": INK, "ec": "white", "lw": 2})  # fmt: skip
+
+
+def _modes_present(scene: Scene) -> list[str]:
+    seen = []
+    for a in scene.actors:
+        for t, m in a.row.facts.modes:
+            if m in MODE_JA and m not in seen and t <= a.t_end:
+                seen.append(m)
+    return seen
+
+
+def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) -> Path:
+    _font()
+    n = len(scene.insets)
+    height = WIDE_H + LEGEND_H + (GAP + INSET_H + CAPTION_H if n else 0)
+    fig = plt.figure(figsize=(WIDE_W / 100, height / 100), dpi=100)
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, WIDE_W)
+    ax.set_ylim(height, 0)
+    ax.set_axis_off()
+    ax.imshow(np.asarray(Image.open(shots["wide"])), extent=(0, WIDE_W, WIDE_H, 0))
+    ax.add_patch(plt.Rectangle((0.5, 0.5), WIDE_W - 1, WIDE_H - 1, fill=False, ec=RULE, lw=1))
+    for lab in scene.labels:
+        _label(ax, scene, lab)
+    for k, i in enumerate(scene.insets):  # letter beside each vehicle in the wide view
+        uv = scene.wide.project(scene.actors[i.actor].position())
+        tip = (uv[0] + i.badge[0], uv[1] + i.badge[1])
+        ax.plot([uv[0], tip[0]], [uv[1], tip[1]], color=INK, lw=1.5)
+        _badge(ax, tip, "AB"[k])
+    _legend(ax, _modes_present(scene), WIDE_H + 18)
+    y0 = WIDE_H + LEGEND_H + GAP
+    for k, i in enumerate(scene.insets):
+        x0 = k * (INSET_W + (WIDE_W - n * INSET_W) / max(n - 1, 1))
+        img = np.asarray(Image.open(shots[f"inset{k}"]))
+        ax.imshow(img, extent=(x0, x0 + INSET_W, y0 + INSET_H, y0))
+        ax.add_patch(plt.Rectangle((x0 + 0.5, y0 + 0.5), INSET_W - 1, INSET_H - 1,
+                                   fill=False, ec=RULE, lw=1))  # fmt: skip
+        _badge(ax, (x0 + 30, y0 + 30), "AB"[k])
+        panel = describe(scene.actors[i.actor])
+        ax.text(x0, y0 + INSET_H + 16, titles[k], va="top", fontsize=17, weight=500)
+        ax.text(x0, y0 + INSET_H + 46, "\n".join(panel.lines), va="top", fontsize=14,
+                color=INK2, linespacing=1.5)  # fmt: skip
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=100, facecolor="white")
+    plt.close(fig)
+    return out
+
+
+def _label(ax, scene: Scene, lab: Label) -> None:
+    uv = scene.wide.project(lab.anchor)
+    if uv is None:
+        raise ValueError(f"{scene.name}: label {lab.text!r} anchor is behind the camera")
+    at = (uv[0] + lab.offset[0], uv[1] + lab.offset[1])
+    ax.annotate(lab.text, xy=uv, xytext=at, fontsize=15, color=INK, ha="center", va="center",
+                bbox={"boxstyle": "round,pad=0.4", "fc": "white", "ec": RULE, "lw": 1},
+                arrowprops={"arrowstyle": "-", "color": INK2, "lw": 1.2,
+                            "shrinkA": 0, "shrinkB": 3})  # fmt: skip
+
+
+def _legend(ax, modes: list[str], y: float) -> None:
+    x = 4
+    for m in modes:
+        ax.plot([x, x + 34], [y + 10, y + 10], color=MODE_COLOR.get(m, OTHER), lw=5,
+                solid_capstyle="butt")  # fmt: skip
+        t = ax.text(x + 44, y + 10, MODE_JA[m], va="center", fontsize=14, color=INK2)
+        x += 44 + _text_width(ax, t) + 30
+    ax.plot([x + 8], [y + 10], "o", color=FAULT, ms=9)
+    ax.text(x + 22, y + 10, "故障を注入した位置", va="center", fontsize=14, color=INK2)
+
+
+def _text_width(ax, t) -> float:
+    fig = ax.figure
+    bb = t.get_window_extent(fig.canvas.get_renderer())
+    return bb.width * (ax.get_xlim()[1] - ax.get_xlim()[0]) / (fig.bbox.width)
+
+
+# ── the scenes ───────────────────────────────────────────────────────────────
+
+
+def _rows(run: Path) -> dict[str, Row]:
+    return {r.name: r for r in load_rows(run)}
+
+
+def scene_frozen(run: Path, after_s: float = 18.0) -> tuple[Scene, list[str]]:
+    rows = _rows(run)
+    a = actor(rows, run, "frozen", "x500_a", rows["frozen"].fault_s + after_s)
+    b = actor(rows, run, "frozen_hardened", "x500_b", rows["frozen_hardened"].fault_s + after_s)
+    pts = [a.position(), b.position(), (0, 0, 0), (10, 10, 5), (0, 10, 0)]
+    fault = a.position(a.row.fault_s)
+    sc = Scene("frozen_3d", [a, b], framed(pts, -115, 20), extent=(-10, 60, -10, 25),
+               trail_r=0.16, insets=[Inset(0, "", "", azimuth=-70, elevation=12, distance=2.2),
+                                     Inset(1, "", "", azimuth=-100, elevation=10,
+                                           badge=(-44, 10))],
+               labels=[Label("ホーム", (0, 0, 0), (-70, 30)),
+                       Label("ここでハング", fault, (-110, -60))])  # fmt: skip
+    return sc, ["素朴な実装: ハングしても最後の速度指令のまま飛び続ける",
+                "スーパーバイザあり: 0.25 s で強制終了 → PX4 が帰還"]  # fmt: skip
+
+
+def scene_silent(run: Path) -> tuple[Scene, list[str]]:
+    rows = _rows(run)
+    r = rows["process_kill"]
+    end = r.fault_s + r.disarm_after_fault_s() - 0.5
+    a = actor(rows, run, "process_kill", "x500_a", end)
+    f = a.flight
+    top = f.t[int(np.argmax(np.where((f.t > r.fault_s) & (f.t < end), f.pos[:, 2], -1)))]
+    detect = r.fault_s + r.verdict["detect_s"]
+    pts = [a.position(r.fault_s), a.position(top), (0, 0, 0), (10, 10, 5), (0, 10, 5)]
+    sc = Scene("silent_3d", [a], framed(pts, -125, 18), extent=(-10, 20, -10, 20), trail_r=0.1,
+               labels=[Label("SIGKILL", a.position(r.fault_s), (-120, -40)),
+                       Label(f"{r.verdict['detect_s']:.1f} s 後に Return へ", a.position(detect),
+                             (170, 30)),
+                       Label(f"高度 {a.position(top)[2]:.0f} m まで上昇してから帰還",
+                             a.position(top), (210, 10)),
+                       Label("ホームに着陸", (0, 0, 0), (-120, 20))])  # fmt: skip
+    return sc, []
+
+
+def scene_reentry(run: Path) -> tuple[Scene, list[str]]:
+    rows = _rows(run)
+    out = []
+    for name, model in (("link_cut", "x500_a"), ("link_cut_hardened", "x500_b")):
+        r = rows[name]
+        out.append(actor(rows, run, name, model, r.fault_s + r.disarm_after_fault_s() - 0.3))
+    a, b = out
+    back = next(t for t, m in a.row.facts.modes if t > a.row.fault_s + 2 and m == "OFFBOARD")
+    land_a, land_b = a.position(), b.position()
+    da, db = math.hypot(*land_a[:2]), math.hypot(*land_b[:2])
+    alt_back = a.position(back)[2] - LANDED_Z_M
+    pts = [land_a, land_b, a.position(back), (0, 0, 0), (10, 10, 5)]
+    sc = Scene("reentry_3d", [a, b], framed(pts, -120, 22), extent=(-10, 20, -10, 20),
+               trail_r=0.1,
+               labels=[Label(f"リンク復帰 (高度 {alt_back:.0f} m) → オフボードに戻り、"
+                             "古い計画の続きを飛ぶ", a.position(back), (330, 90)),
+                       Label(f"素朴な実装: ホームから {da:.0f} m に着陸", land_a, (-200, 40)),
+                       Label(f"対策版: Return のままホームから {db:.0f} m に着陸", land_b,
+                             (290, -70))])  # fmt: skip
+    return sc, []
+
+
+SCENES = {"frozen_3d": scene_frozen, "silent_3d": scene_silent, "reentry_3d": scene_reentry}
+
+
+def build_3d(run: Path, out_dir: Path, work: Path, only: list[str] | None = None) -> list[Path]:
+    written = []
+    for name, make in SCENES.items():
+        if only and name not in only:
+            continue
+        scene, titles = make(run)
+        shots = render_scene(scene, work / name)
+        written.append(compose(scene, shots, titles, out_dir / f"{name}.png"))
+    return written

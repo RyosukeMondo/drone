@@ -106,7 +106,7 @@ def _state_at(changes, t):
 
 
 FAILSAFE_PARAMS = ("COM_OF_LOSS_T", "COM_OBL_RC_ACT", "COM_FAIL_ACT_T", "NAV_DLL_ACT",
-                   "NAV_RCL_ACT", "COM_RC_IN_MODE")  # fmt: skip
+                   "NAV_RCL_ACT", "COM_RC_IN_MODE", "RTL_RETURN_ALT")  # fmt: skip
 
 
 def _topic(ulog: ULog, name: str, multi_id: int = 0):

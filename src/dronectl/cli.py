@@ -2,6 +2,8 @@
 
 dronectl faults [SCENARIO ...] [--out DIR]   run the fault matrix against SITL
 dronectl report RUN_DIR                      ULog analysis + plots for a run
+dronectl figures RUN [--also RUN ...] --out DIR   static PNG figures
+dronectl render3d RUN --out DIR [--only NAME]     Gazebo re-render of logged flights
 dronectl list                                list scenarios
 """
 
@@ -105,6 +107,15 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="more run dirs of the same matrix, for the repeatability table",
     )
+    g3 = sub.add_parser("render3d", help="Gazebo re-render of logged flights (needs the sim image)")
+    g3.add_argument("run_dir", type=Path)
+    g3.add_argument("--out", type=Path, required=True)
+    g3.add_argument("--work", type=Path, default=Path("runs/render3d"), help="raw frames, worlds")
+    g3.add_argument("--only", nargs="*", help="scene names (default: all)")
+    g = sub.add_parser("figures", help="static PNG figures for the article")
+    g.add_argument("run_dir", type=Path)
+    g.add_argument("--also", type=Path, nargs="*", default=[], help="more runs for the matrix")
+    g.add_argument("--out", type=Path, required=True)
     sub.add_parser("list", help="list scenarios")
     args = p.parse_args(argv)
     logging.basicConfig(
@@ -121,6 +132,18 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             p.error(f"unknown scenarios: {sorted(unknown)}")
         return asyncio.run(run_faults(args.scenarios, args.out))
+    if args.cmd == "render3d":
+        from dronectl.figure3d import build_3d
+
+        for path in build_3d(args.run_dir, args.out, args.work, args.only):
+            print(path)
+        return 0
+    if args.cmd == "figures":
+        from dronectl.figures import build_figures
+
+        for path in build_figures([args.run_dir, *args.also], args.out):
+            print(path)
+        return 0
     from dronectl.report import build_report
 
     page = build_report(args.run_dir, also=args.also, content=args.content)

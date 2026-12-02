@@ -6,6 +6,9 @@ topics: ["px4", "drone", "mavsdk", "gazebo", "python"]
 published: true
 ---
 
+![判断ループがハングした2つの飛行を、ULogの位置と姿勢からGazeboで再描画した図。素朴な実装の機体はオフボードのまま東へ飛び続け、スーパーバイザありの機体は帰還している](https://ryosukemondo.github.io/drone/content/ja/img/frozen_3d.png)
+*同じハングでも結末は2通り。A は判断ループが止まっても最後の速度指令のまま飛び続け、B は外部スーパーバイザがアプリを止めたことで PX4 の帰還が働いた。どちらもハングの 18 秒後の様子（2回の飛行を重ねて表示）。*
+
 オフボード制御のコンパニオンアプリを、飛行中に10通りの方法で壊しました。
 PX4 v1.17.0 + Gazebo Harmonic のSITLで飛ばし、判定はPX4自身のULogから行っています。
 
@@ -16,16 +19,14 @@ PX4 v1.17.0 + Gazebo Harmonic のSITLで飛ばし、判定はPX4自身のULogか
 
 後者への対策はコンパニオン側の設計で行う必要があります。
 
+:::message
+この記事の3D図は、判定用の飛行の画面録画ではありません。各飛行のULog（`vehicle_local_position` と `vehicle_attitude`）から位置と姿勢を読み出し、PX4付属の x500 モデルを同じGazeboで置き直して描画したものです。軌跡の色はPX4が記録した飛行モードです。判定用の飛行中に描画すると、計算負荷でタイミングが乱れるためです。
+:::
+
 ## 構成
 
-```
- ハーネス（判定役）               コンパニオン                 PX4 SITL + gz (docker)
- ├─ 故障注入 ── シグナル ──────▶ 判断ループ ─┐               │
- ├─ UDPリレー ◀── :14541 ─────── MAVSDK v4 ◀─┘ 20 Hz         │
- │      └────── :14540 offboard ────────────────────────────▶│
- └─ オブザーバ(pymavlink) ◀── :14550 GCS ◀──────────────────│
-                                                 ULog ──▶ 判定・ページ・動画
-```
+![テスト構成図。コンパニオンアプリ、スーパーバイザ、UDPリレーとオブザーバを持つハーネス、PX4 SITL](https://ryosukemondo.github.io/drone/content/ja/img/architecture.png)
+*ハーネスがリンクの切断とシグナルによる故障注入を行い、オブザーバが地上局として PX4 を見張る。判定には PX4 の ULog を使う。*
 
 - 1シナリオごとに新しいコンテナを起動します（PX4 v1.17.0, Gazebo Harmonic, x500）。GPUは不要で、CIでも同じ行列が走ります。
 - コンパニオンは MAVSDK v4（ネイティブ版）の速度Setpointで10 mの正方形を飛びます。オフボード開始から7秒後に故障を1つ注入します。
@@ -33,15 +34,29 @@ PX4 v1.17.0 + Gazebo Harmonic のSITLで飛ばし、判定はPX4自身のULogか
 
 ## 1. 黙れば約1秒で捕まる
 
-コンパニオンのプロセスをSIGKILLしたケースでは、PX4は {process_kill.detect_s} 秒後にオフボードを抜けました（`COM_OF_LOSS_T` = {params.COM_OF_LOSS_T} s）。
+![プロセスを強制終了した飛行の3D再描画。故障点から帰還高度まで上昇し、ホームに着陸する](https://ryosukemondo.github.io/drone/content/ja/img/silent_3d.png)
+*コンパニオンを SIGKILL した飛行の全体。PX4 は約1秒でオフボードを抜け、帰還高度まで上昇してからホームへ戻って着陸した。*
 
-意外だったのは遷移先です。設定上のオフボード喪失時の動作は Position モードです。しかしRCが無い構成なので、PX4はRC喪失時の動作（`NAV_RCL_ACT` = {params.NAV_RCL_ACT}、Return）に置き換えていました。根拠はソースの `failsafe.cpp:664` です。**設定した動作と実際の動作は一致するとは限らない**ので、ログで確かめる必要があります。
+コンパニオンのプロセスをSIGKILLしたケースでは、PX4は {process_kill.detect_s} 秒後にオフボードを抜けました（`COM_OF_LOSS_T` = {params.COM_OF_LOSS_T} s）。電源断とリンク断でも同じです。
+
+![プロセス停止・電源断・リンク断（対策版）の飛行モードの推移。いずれも故障の約1秒後にReturnへ移る](https://ryosukemondo.github.io/drone/content/ja/img/timeline_silent.png)
+*3種類の「黙る」故障。どれも `COM_OF_LOSS_T` の窓（薄い赤）が明けた直後に Return へ移っている。*
+
+意外だったのは遷移先です。設定上のオフボード喪失時の動作は Position モードです。しかしRCが無い構成なので、PX4はRC喪失時の動作（`NAV_RCL_ACT` = {params.NAV_RCL_ACT}、Return）に置き換えていました。根拠はソースの `failsafe.cpp:664` です。
+
+![PX4がPositionではなくReturnを選ぶまでの判断の流れ](https://ryosukemondo.github.io/drone/content/ja/img/failsafe_decision.png)
+*設定は Position でも、RC が使えなければ RC 喪失時の動作が選ばれる。実際に通った経路を実線で示した。*
+
+Return はその場で帰るのではなく、まず帰還高度（`RTL_RETURN_ALT` = {params.RTL_RETURN_ALT} m）まで上昇します。3D図の縦に伸びた紫の線がそれです。上空に障害物や空域の制限がある現場では、この上昇そのものがリスクになります。**設定した動作と実際の動作は一致するとは限らない**ので、ログで確かめる必要があります。
 
 ## 2. 固まったコンパニオンは黙らない
 
 MAVSDK は最後のSetpointを自前のC++スレッドから20 Hzで再送し続けます。そのため、アプリの判断ループがハングしても、PX4からは正常なストリームにしか見えません。
 
-速度Setpointで飛んでいた機体は最後の速度のまま飛び続けました。ハングの25秒後に {frozen.excursion_m} m 逸脱し、なお {frozen.final_speed_m_s} m/s で移動中でした。
+![判断ループ・MAVSDKスレッド・PX4の時系列。素朴な実装ではMAVSDKが送り続けPX4はオフボードのまま。スーパーバイザありではkillで送信が止まりPX4がReturnへ移る](https://ryosukemondo.github.io/drone/content/ja/img/sequence_frozen.png)
+*(a) 判断ループが止まっても MAVSDK のスレッドは送り続ける。(b) スーパーバイザがプロセスごと止めると送信も止まり、PX4 のフェイルセーフが働く。縦線の間隔は 20 Hz の周期を模式化したもので、止まる時刻だけが実測値。*
+
+速度Setpointで飛んでいた機体は最後の速度のまま飛び続けました。ハングの25秒後に {frozen.excursion_m} m 逸脱し、なお {frozen.final_speed_m_s} m/s で移動中でした（冒頭の図の A）。
 
 対策は **fail silent（黙って落ちる）** です。
 
@@ -49,13 +64,19 @@ MAVSDK は最後のSetpointを自前のC++スレッドから20 Hzで再送し続
 - 0.25秒（5周期）途絶えたら、コンパニオンのプロセスグループごとSIGKILLします。
 - 「固まった」を「黙った」に変換すれば、あとはPX4のフェイルセーフが働きます。
 
-ここで重要なのは、監視役をプロセスの外に置くことです。注入したハングはPythonのGILを握ったままにしています。そのためコンパニオン内のwatchdogスレッドでは止められませんが、外部スーパーバイザは止めました。ハングからフェイルセーフまで {frozen_hardened.detect_s} 秒、逸脱は {frozen_hardened.excursion_m} m でした。
+ここで重要なのは、監視役をプロセスの外に置くことです。注入したハングはPythonのGILを握ったままにしています。そのためコンパニオン内のwatchdogスレッドでは止められませんが、外部スーパーバイザは止めました。ハングからフェイルセーフまで {frozen_hardened.detect_s} 秒、逸脱は {frozen_hardened.excursion_m} m でした（冒頭の図の B）。逸脱の上限 5 m に対して余裕は大きくありません。速度が上がれば、監視の閾値か `COM_OF_LOSS_T` を詰める必要があります。
 
 ## 3. リンクが戻ると、PX4は制御を返してしまう
 
 オフボード喪失は「モードのフォールバック」であって、ラッチされるフェイルセーフではありません。
 
-10秒のリンク断のあと、PX4は即座にオフボードへ戻りました。素朴な実装のコンパニオンは、時計が進んだままの計画を再開しました。その結果、違う辺を飛び、ホームではない場所に着陸しました。
+![リンク断の2つの飛行の3D再描画。素朴な実装は帰還高度でリンクが戻りオフボードに復帰し、古い計画の続きを飛んで別の場所に着陸した。対策版はReturnのままホームに着陸した](https://ryosukemondo.github.io/drone/content/ja/img/reentry_3d.png)
+*素朴な実装（左の緑の線で着陸）と対策版（ホームに着陸）を重ねて表示。素朴な実装は、Return で上昇した上空でリンクが戻り、そこから古い計画の続きを飛んだ。*
+
+10秒のリンク断のあと、PX4は即座にオフボードへ戻りました。素朴な実装のコンパニオンは、時計が進んだままの計画を再開しました。その結果、Return で上昇した高度のまま違う辺を飛び、ホームではない場所に着陸しました。
+
+![リンク断の2つの飛行のモード推移。素朴な実装はリンク復帰でオフボードに戻り、その後コンパニオンがLandを指令する。対策版はReturnのまま](https://ryosukemondo.github.io/drone/content/ja/img/timeline_reentry.png)
+*リンク断（斜線）の間はどちらも Return。リンクが戻った瞬間に、素朴な実装だけがオフボードへ戻る。*
 
 対策版のコンパニオンは、PX4のテレメトリが0.5秒途絶えた時点で「制御を失った」とみなし、黙って終了します。リンクが戻っても制御を返す相手がいないので、PX4はReturnのまま帰還しました。
 
@@ -63,7 +84,15 @@ MAVSDK は最後のSetpointを自前のC++スレッドから20 Hzで再送し続
 
 MAVSDKの `offboard.stop()` は Hold を要求します。これは、パイロットが今まさに出したLandを上書きしかねません。
 
+![地上局がLandを命じた2つの飛行のモード推移と、PX4が記録した飛行コマンド](https://ryosukemondo.github.io/drone/content/ja/img/timeline_takeover.png)
+*地上局の Land 指令のあと、PX4 が受け取った飛行コマンドを送信元ごとに並べた。コンパニオン由来の指令は0件。*
+
 対策版は、譲るときに何も要求しません。GCSがLandを命じたケースでは、テイクオーバー後にコンパニオン由来の飛行コマンドがULogに1件も記録されていないことを確認しました。
+
+## 再現性
+
+![10シナリオを3回ずつ実行したときの検知時間と逸脱量](https://ryosukemondo.github.io/drone/content/ja/img/matrix.png)
+*全行列を新しいコンテナで3回実行した結果。点が1回の実行。赤の白抜きは「危険」と判定されたもので、どちらも素朴な実装が危険になることを再現するために置いたシナリオ。30回すべてが期待どおりの判定になった。*
 
 ## 判定の作り方（自分で自分を採点しない）
 
@@ -79,6 +108,9 @@ MAVSDKの `offboard.stop()` は Hold を要求します。これは、パイロ�
 
 - シミュレーションのみです。シリアル遅延、実機の電源断、FCのCPU負荷は再現していません。次はPixhawk系ボードでのHITLです。
 - 計画・速度（2 m/s）・注入時刻はそれぞれ1通りです。逸脱量は「速度 × 検知時間」に比例します。
+- 3D図は記録からの再描画です。プロペラの回転や機体の揺れの細部は表していません。
+
+## リンク
 
 - 結果ページ（全シナリオの軌跡・タイムライン・再現性）: https://ryosukemondo.github.io/drone/
 - リプレイ動画: https://ryosukemondo.github.io/drone/replay.mp4

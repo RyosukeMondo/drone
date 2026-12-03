@@ -94,3 +94,12 @@ def test_trail_segments_never_span_two_modes():
 
     hold = material(MODE_COLOR["AUTO_LOITER"], glow=1)
     assert any(hold in v for v in tubes), "the 1 s Hold vanished from the trail"
+
+
+def test_every_figure_language_has_every_string():
+    from dronectl.figure3d import MODES, TEXT
+
+    keys = set(TEXT["ja"])
+    assert set(MODES) <= keys
+    for lang, table in TEXT.items():
+        assert set(table) == keys, lang

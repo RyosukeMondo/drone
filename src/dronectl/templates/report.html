@@ -92,6 +92,9 @@
   .topology .cut { stroke: var(--fault); stroke-width: 2; }
 
   footer { margin-top: 72px; color: var(--ink-soft); font-size: 14px; }
+  .fig3d { margin: 24px 0 32px; }
+  .fig3d img { width: 100%; height: auto; border-radius: 6px; }
+  .fig3d figcaption { color: var(--ink-soft); font-size: 15px; margin-top: 8px; }
   @media (max-width: 560px) { main { padding: 32px 18px 64px; } body { font-size: 16px; } }
 </style>
 </head>
@@ -130,6 +133,15 @@
   <h2>Flight mode around the fault</h2>
   <p>Each bar is one flight, coloured by the mode PX4 was in. The red line is the fault.</p>
   <div class="scroll">{{TIMELINE}}</div>
+
+  <h2>The same flights in 3D</h2>
+  <p>Gazebo re-renders of the logged flights, not screen recordings: each pose is PX4's own <code>vehicle_local_position</code> and <code>vehicle_attitude</code>, placed on the x500 model PX4 ships, and each trail is coloured by the mode PX4 logged. Two flights are overlaid where a figure compares them.</p>
+  <figure class="fig3d"><img src="content/ja/img/frozen_3d_en.png" width="1360" height="1460" loading="lazy" alt="Two flights whose decision loop hung: the naive companion keeps flying east in offboard, the supervised one is killed and PX4 returns home">
+    <figcaption>A hung decision loop, 18 s on. A: MAVSDK keeps resending the last velocity, so PX4 never notices. B: an external supervisor kills the companion, the stream stops, and PX4's failsafe returns.</figcaption></figure>
+  <figure class="fig3d"><img src="content/ja/img/silent_3d_en.png" width="1360" height="866" loading="lazy" alt="Companion killed: PX4 switches to Return about one second later, climbs to the return altitude and lands at home">
+    <figcaption>Companion killed with SIGKILL. PX4 leaves offboard after about 1 s and returns, climbing first to the return altitude because the fault was beyond RTL_MIN_DIST.</figcaption></figure>
+  <figure class="fig3d"><img src="content/ja/img/reentry_3d_en.png" width="1360" height="866" loading="lazy" alt="10 s link cut: when the link returns the naive companion takes control again at altitude and lands elsewhere; the hardened one stays in Return">
+    <figcaption>A 10 s link cut. When the link comes back, PX4 hands control back to the naive companion, which resumes its plan from the return altitude and lands away from home. The hardened companion has already quit, so PX4 stays in Return.</figcaption></figure>
 
   {{REPEAT}}
 

@@ -36,9 +36,42 @@ from dronectl.report import MODE_COLOR, OTHER, Row, load_rows  # noqa: E402
 from dronectl.scene3d import LANDED_Z_M  # noqa: E402
 
 INK, INK2, RULE = "#15212C", "#5B6B78", "#D5DDE2"
-MODE_JA = {"OFFBOARD": "オフボード (コンパニオンが操縦)", "AUTO_RTL": "Return (帰還)",
-           "AUTO_LOITER": "Hold (その場で停止)", "AUTO_LAND": "Land (着陸)",
-           "AUTO_TAKEOFF": "Takeoff (離陸)"}  # fmt: skip
+# every word a figure prints, per language; numbers are filled in from the log
+TEXT = {
+    "ja": {
+        "OFFBOARD": "オフボード (コンパニオンが操縦)", "AUTO_RTL": "Return (帰還)",
+        "AUTO_LOITER": "Hold (その場で停止)", "AUTO_LAND": "Land (着陸)",
+        "AUTO_TAKEOFF": "Takeoff (離陸)",
+        "since": "故障から {since:.0f} s 後: ホームから {d:.0f} m, 高度 {alt:.0f} m",
+        "disarmed": "着陸してディスアーム済み", "mode": "モード: {m}",
+        "plan": "計画した正方形", "fault": "故障を注入した位置",
+        "home": "ホーム", "hang": "ここでハング",
+        "naive_frozen": "素朴な実装: 最後の速度指令のまま飛び続ける",
+        "hard_frozen": "スーパーバイザあり: {trip:.2f} s 後に kill → 帰還",
+        "detect": "{s:.1f} s 後に Return へ", "climb": "高度 {h:.0f} m まで上昇してから帰還",
+        "landed_home": "ホームに着陸",
+        "back": "リンク復帰 (高度 {h:.0f} m) → オフボードに戻り、計画の続きへ",
+        "naive_land": "素朴な実装: ホームから {d:.0f} m に着陸",
+        "hard_land": "対策版: Return のままホームから {d:.0f} m に着陸",
+    },
+    "en": {
+        "OFFBOARD": "Offboard (companion in control)", "AUTO_RTL": "Return",
+        "AUTO_LOITER": "Hold", "AUTO_LAND": "Land", "AUTO_TAKEOFF": "Takeoff",
+        "since": "{since:.0f} s after the fault: {d:.0f} m from home, {alt:.0f} m up",
+        "disarmed": "landed and disarmed", "mode": "mode: {m}",
+        "plan": "planned square", "fault": "fault injected",
+        "home": "home", "hang": "hangs here",
+        "naive_frozen": "Naive: flies on at the last velocity",
+        "hard_frozen": "Supervised: killed after {trip:.2f} s → Return",
+        "detect": "Return after {s:.1f} s", "climb": "climbs to {h:.0f} m, then returns",
+        "landed_home": "lands at home",
+        "back": "link back at {h:.0f} m → offboard again, resumes the plan",
+        "naive_land": "naive: lands {d:.0f} m from home",
+        "hard_land": "hardened: stays in Return, lands {d:.0f} m from home",
+    },
+}  # fmt: skip
+LANGS = tuple(TEXT)
+MODES = ("OFFBOARD", "AUTO_RTL", "AUTO_LOITER", "AUTO_LAND", "AUTO_TAKEOFF")
 GAP, CAPTION_H, LEGEND_H = 24, 150, 100
 FS_LABEL, FS_LEGEND, FS_TITLE, FS_CAPTION = 20, 19, 22, 19  # px at 2x: >= 9.5 px at 680
 
@@ -51,16 +84,17 @@ class Panel:
     lines: list[str]
 
 
-def describe(a: Actor) -> Panel:
+def describe(a: Actor, lang: str = "ja") -> Panel:
+    t = TEXT[lang]
     x, y, z = a.position()
     mode = a.row.mode_at(a.t_end)
     since = a.t_end - a.row.fault_s
     alt = max(z - LANDED_Z_M, 0.0)
-    lines = [f"故障から {since:.0f} s 後: ホームから {math.hypot(x, y):.0f} m, 高度 {alt:.0f} m"]
+    lines = [t["since"].format(since=since, d=math.hypot(x, y), alt=alt)]
     if mode == "DISARMED":
-        lines.append("着陸してディスアーム済み")
+        lines.append(t["disarmed"])
     else:
-        lines.append(f"モード: {MODE_JA.get(mode, mode)}")
+        lines.append(t["mode"].format(m=t.get(mode, mode)))
     return Panel("", lines)
 
 
@@ -78,12 +112,14 @@ def _modes_present(scene: Scene) -> list[str]:
     seen = []
     for a in scene.actors:
         for t, m in a.row.facts.modes:
-            if m in MODE_JA and m not in seen and t <= a.t_end:
+            if m in MODES and m not in seen and t <= a.t_end:
                 seen.append(m)
     return seen
 
 
-def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) -> Path:
+def compose(
+    scene: Scene, shots: dict[str, Path], titles: list[str], out: Path, lang: str = "ja"
+) -> Path:
     _font()
     n = len(scene.insets)
     height = WIDE_H + LEGEND_H + (GAP + INSET_H + CAPTION_H if n else 0)
@@ -101,7 +137,7 @@ def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) 
         tip = (uv[0] + i.badge[0], uv[1] + i.badge[1])
         ax.plot([uv[0], tip[0]], [uv[1], tip[1]], color=INK, lw=1.5)
         _badge(ax, tip, "AB"[k])
-    _legend(ax, _modes_present(scene), WIDE_H + 26)
+    _legend(ax, _modes_present(scene), WIDE_H + 26, TEXT[lang])
     y0 = WIDE_H + LEGEND_H + GAP
     for k, i in enumerate(scene.insets):
         x0 = k * (INSET_W + (WIDE_W - n * INSET_W) / max(n - 1, 1))
@@ -110,7 +146,7 @@ def compose(scene: Scene, shots: dict[str, Path], titles: list[str], out: Path) 
         ax.add_patch(plt.Rectangle((x0 + 0.5, y0 + 0.5), INSET_W - 1, INSET_H - 1,
                                    fill=False, ec=RULE, lw=1))  # fmt: skip
         _badge(ax, (x0 + 30, y0 + 30), "AB"[k])
-        panel = describe(scene.actors[i.actor])
+        panel = describe(scene.actors[i.actor], lang)
         ax.text(x0, y0 + INSET_H + 16, titles[k], va="top", fontsize=FS_TITLE, weight=500)
         ax.text(x0, y0 + INSET_H + 52, "\n".join(panel.lines), va="top", fontsize=FS_CAPTION,
                 color=INK2, linespacing=1.5)  # fmt: skip
@@ -131,10 +167,10 @@ def _label(ax, scene: Scene, lab: Label) -> None:
                             "shrinkA": 0, "shrinkB": 3})  # fmt: skip
 
 
-def _legend(ax, modes: list[str], y: float) -> None:
+def _legend(ax, modes: list[str], y: float, t: dict[str, str]) -> None:
     """Swatches for the modes drawn, the plan and the fault; wraps to a second row."""
-    items = [(MODE_COLOR.get(m, OTHER), "line", MODE_JA[m]) for m in modes]
-    items += [(PLAN, "dash", "計画した正方形"), (FAULT, "dot", "故障を注入した位置")]
+    items = [(MODE_COLOR.get(m, OTHER), "line", t[m]) for m in modes]
+    items += [(PLAN, "dash", t["plan"]), (FAULT, "dot", t["fault"])]
     x, row_h = 4, 40
     for color, kind, text in items:
         t = ax.text(x + 44, y, text, va="center", fontsize=FS_LEGEND, color=INK2)
@@ -165,7 +201,8 @@ def _rows(run: Path) -> dict[str, Row]:
     return {r.name: r for r in load_rows(run)}
 
 
-def scene_frozen(run: Path, after_s: float = 18.0) -> tuple[Scene, list[str]]:
+def scene_frozen(run: Path, lang: str = "ja", after_s: float = 18.0) -> tuple[Scene, list[str]]:
+    t = TEXT[lang]
     rows = _rows(run)
     a = actor(rows, run, "frozen", "x500_a", rows["frozen"].fault_s + after_s)
     b = actor(rows, run, "frozen_hardened", "x500_b", rows["frozen_hardened"].fault_s + after_s)
@@ -175,16 +212,16 @@ def scene_frozen(run: Path, after_s: float = 18.0) -> tuple[Scene, list[str]]:
                trail_r=0.16, insets=[Inset(0, "", "", azimuth=-70, elevation=12, distance=2.2),
                                      Inset(1, "", "", azimuth=-100, elevation=10,
                                            badge=(-44, 10))],
-               labels=[Label("ホーム", (0, 0, 0), (-70, 30)),
-                       Label("ここでハング", fault, (-110, -60))])  # fmt: skip
+               labels=[Label(t["home"], (0, 0, 0), (-70, 30)),
+                       Label(t["hang"], fault, (-110, -60))])  # fmt: skip
     ev = {e["event"]: e["t"] for e in map(json.loads, filter(None, (
         run / "frozen_hardened" / "companion.jsonl").read_text().splitlines()))}  # fmt: skip
     trip = ev["watchdog_trip"] - ev["hang_injected"]
-    return sc, ["素朴な実装: 最後の速度指令のまま飛び続ける",
-                f"スーパーバイザあり: {trip:.2f} s 後に kill → 帰還"]  # fmt: skip
+    return sc, [t["naive_frozen"], t["hard_frozen"].format(trip=trip)]  # fmt: skip
 
 
-def scene_silent(run: Path) -> tuple[Scene, list[str]]:
+def scene_silent(run: Path, lang: str = "ja") -> tuple[Scene, list[str]]:
+    t = TEXT[lang]
     rows = _rows(run)
     r = rows["process_kill"]
     end = r.fault_s + r.disarm_after_fault_s() - 0.5
@@ -195,15 +232,16 @@ def scene_silent(run: Path) -> tuple[Scene, list[str]]:
     pts = [a.position(r.fault_s), a.position(top), (0, 0, 0), (10, 10, 5), (0, 10, 5)]
     sc = Scene("silent_3d", [a], framed(pts, -125, 18), extent=(-10, 20, -10, 20), trail_r=0.1,
                labels=[Label("SIGKILL", a.position(r.fault_s), (-120, -40)),
-                       Label(f"{r.verdict['detect_s']:.1f} s 後に Return へ", a.position(detect),
+                       Label(t["detect"].format(s=r.verdict["detect_s"]), a.position(detect),
                              (170, 30)),
-                       Label(f"高度 {a.position(top)[2]:.0f} m まで上昇してから帰還",
+                       Label(t["climb"].format(h=a.position(top)[2] - LANDED_Z_M),
                              a.position(top), (210, 10)),
-                       Label("ホームに着陸", (0, 0, 0), (-120, 20))])  # fmt: skip
+                       Label(t["landed_home"], (0, 0, 0), (-120, 20))])  # fmt: skip
     return sc, []
 
 
-def scene_reentry(run: Path) -> tuple[Scene, list[str]]:
+def scene_reentry(run: Path, lang: str = "ja") -> tuple[Scene, list[str]]:
+    t = TEXT[lang]
     rows = _rows(run)
     out = []
     for name, model in (("link_cut", "x500_a"), ("link_cut_hardened", "x500_b")):
@@ -217,11 +255,9 @@ def scene_reentry(run: Path) -> tuple[Scene, list[str]]:
     pts = [land_a, land_b, a.position(back), (0, 0, 0), (10, 10, 5)]
     sc = Scene("reentry_3d", [a, b], framed(pts, -120, 22), extent=(-10, 20, -10, 20),
                trail_r=0.1,
-               labels=[Label(f"リンク復帰 (高度 {alt_back:.0f} m) → オフボードに戻り、"
-                             "計画の続きへ", a.position(back), (250, 90)),
-                       Label(f"素朴な実装: ホームから {da:.0f} m に着陸", land_a, (-200, 40)),
-                       Label(f"対策版: Return のままホームから {db:.0f} m に着陸", land_b,
-                             (290, -70))])  # fmt: skip
+               labels=[Label(t["back"].format(h=alt_back), a.position(back), (250, 90)),
+                       Label(t["naive_land"].format(d=da), land_a, (-200, 40)),
+                       Label(t["hard_land"].format(d=db), land_b, (290, -70))])  # fmt: skip
     return sc, []
 
 
@@ -233,7 +269,9 @@ def build_3d(run: Path, out_dir: Path, work: Path, only: list[str] | None = None
     for name, make in SCENES.items():
         if only and name not in only:
             continue
-        scene, titles = make(run)
-        shots = render_scene(scene, work / name)
-        written.append(compose(scene, shots, titles, out_dir / f"{name}.png"))
+        shots = render_scene(make(run)[0], work / name)  # the 3D view has no words
+        for lang in LANGS:  # one render, a composition per language
+            scene, titles = make(run, lang)
+            suffix = "" if lang == "ja" else f"_{lang}"
+            written.append(compose(scene, shots, titles, out_dir / f"{name}{suffix}.png", lang))
     return written

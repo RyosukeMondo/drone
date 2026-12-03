@@ -1,7 +1,7 @@
 IMAGE ?= drone-sim:px4-v1.17.0
 RUN   ?= runs/latest
 
-.PHONY: gate test lint sim-image faults report figures figures-3d
+.PHONY: gate test lint sim-image faults report figures figures-3d starter
 gate: lint test                ## fast gate: lint + unit tests (no simulator)
 
 lint:
@@ -22,6 +22,10 @@ report:                        ## page, video and posts for $(RUN) (+ $(ALSO) fo
 
 figures:                       ## article PNGs from the final runs
 	uv run dronectl figures runs/final-1 --also runs/final-2 runs/final-3 --out docs/content/ja/img
+
+starter:                       ## starter articles + figures (from content/ja/starter/facts.toml) into docs/
+	uv run dronectl starter-figures --out docs/content/ja/starter/img
+	cp content/ja/starter/0*.md docs/content/ja/starter/
 
 figures-3d:                    ## Gazebo re-render of the logged flights (CPU, ~30 s)
 	uv run dronectl render3d runs/final-1 --out docs/content/ja/img

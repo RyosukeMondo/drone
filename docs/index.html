@@ -202,7 +202,7 @@
 
   <h2>Limits</h2><ul><li>Simulation only. Serial-link timing, a real brown-out and flight-controller CPU load are not modelled; HITL on a Pixhawk-class board is the next step.</li><li>One plan, one speed (2 m/s), one fault instant (7 s into offboard). Drift scales with speed times detection time.</li><li>The fault instant is mapped into the ULog clock through the companion's offboard command, which PX4 logs on receipt; verdicts are re-checked with the fault moved by 50 ms either way.</li><li>Power loss and process kill look the same to PX4 here because MAVSDK v4 runs inside the app's process.</li><li>The supervisor is a process on the same computer. A hung kernel or a dead board needs a hardware watchdog, which is outside this test.</li></ul>
 
-  <footer>Built with PX4 v1.17.0, Gazebo Harmonic, MAVSDK v4 and pyulog. Every figure on this page is read from the run's ULogs by <code>dronectl report</code>; the matrix runs headless in CI.</footer>
+  <footer>Built with PX4 v1.17.0, Gazebo Harmonic, MAVSDK v4 and pyulog. Every figure on this page is read from the run's ULogs by <code>dronectl report</code>; the matrix runs headless in CI. Starter series in Japanese (market, hardware, software, with sources): <a href="https://ryosukemondo.github.io/drone/content/ja/starter/01-why-drone-now.md">why drones now</a>, <a href="https://ryosukemondo.github.io/drone/content/ja/starter/02-hardware.md">hardware</a>, <a href="https://ryosukemondo.github.io/drone/content/ja/starter/03-software.md">software</a>.</footer>
 </main>
 </body>
 </html>

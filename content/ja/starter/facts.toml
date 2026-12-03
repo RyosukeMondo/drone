@@ -1,0 +1,148 @@
+# Facts behind the starter articles and their figures: one source of truth.
+# Every number carries its source URL and the date it was checked. Figures read
+# this file; the articles cite the same URLs. Checked 2026-12-03.
+
+[market_jp]
+unit = "億円"
+source = "https://www.gii.co.jp/report/imc1988557-jv-drone-business-research-report.html"
+source_name = "インプレス総合研究所『ドローンビジネス調査報告書2026』"
+checked = "2026-12-03"
+# fiscal year -> total; kind: actual | estimate | forecast
+years = [
+  { fy = 2023, total = 3854, kind = "actual" },  # from the 2025 edition: logi-today.com/747536
+  { fy = 2024, total = 4371, kind = "actual" },
+  { fy = 2025, total = 4973, kind = "estimate", service = 2711, airframe = 1227, peripheral = 1036 },
+  { fy = 2026, total = 5501, kind = "forecast" },
+  { fy = 2030, total = 9544, kind = "forecast" },
+]
+note = "2025年版は2030年度を1兆195億円と予測しており、2026年版で下方修正された"
+prev_forecast_source = "https://www.logi-today.com/747536"
+
+[[regulation]]
+date = "2022-06-20"
+title = "機体登録の義務化"
+detail = "100 g以上 (従来は200 g)。リモートIDも原則必須"
+source = "https://www.mlit.go.jp/koku/koku_ua_registration.html"
+
+[[regulation]]
+date = "2022-12-05"
+title = "レベル4解禁"
+detail = "有人地帯の目視外飛行。第一種機体認証 + 一等操縦士が条件"
+source = "https://www.mlit.go.jp/koku/license.html"
+
+[[regulation]]
+date = "2023-03-13"
+title = "第一種型式認証 第1号"
+detail = "ACSL PF2-CAT3。同月、日本郵便が奥多摩でレベル4配送"
+source = "https://www.mlit.go.jp/koku/content/002048407.pdf"
+
+[[regulation]]
+date = "2023-12"
+title = "レベル3.5"
+detail = "機上カメラで確認すれば立入管理措置 (補助者・看板) を省略可"
+source = "https://www.kantei.go.jp/jp/singi/kogatamujinki/kanminkyougi_dai19/siryou1.pdf"
+
+[[regulation]]
+date = "2025-12"
+title = "民間資格による申請簡略化の終了"
+detail = "飛行許可の簡略化は国家資格に一本化"
+source = "https://coeteco.jp/articles/14956"
+
+[[regulation]]
+date = "2026-06-19"
+title = "DJI Matrice 4D/4TD が第二種型式認証"
+detail = "第二種は2026年11月時点で14件 (Mini 4 Proを含む)"
+source = "https://www.mlit.go.jp/koku/content/002048407.pdf"
+
+# Takeoff weights in grams; price_jpy from the DJI Japan store ("より"),
+# price_usd where only a USD price exists. Weight None = not verified -> not drawn.
+[[aircraft]]
+name = "DJI Neo 2"
+tier = "entry"
+weight_g = 151
+price_jpy = 38390
+year = 2025
+source = "https://store.dji.com/jp?set_region=JP"
+
+[[aircraft]]
+name = "DJI Mini 5 Pro"
+tier = "entry"
+weight_g = 249.9
+price_jpy = 106700
+year = 2025
+source = "https://dronedj.com/2025/09/17/dji-mini-5-pro-weight/"
+
+[[aircraft]]
+name = "DJI Flip"
+tier = "entry"
+weight_g = 249
+price_jpy = 53350
+year = 2025
+source = "https://www.engadget.com/cameras/djis-flip-combines-the-best-of-its-lightweight-drones-for-439-130054569.html"
+
+[[aircraft]]
+name = "DJI Mavic 4 Pro"
+tier = "prosumer"
+weight_g = 1063
+price_jpy = 277200
+year = 2025
+source = "https://www.dji.com/uk/mavic-4-pro/specs?set_region=GB"
+
+[[aircraft]]
+name = "ModalAI Starling 2 Max"
+tier = "dev"
+weight_g = 500
+price_usd = 2999.99
+year = 2024
+source = "https://modalai.com/starling-2-max"
+
+[[aircraft]]
+name = "Parrot Anafi UKR"
+tier = "enterprise"
+weight_g = 959
+price_eur = 15000
+year = 2025
+source = "https://euro-sd.com/2025/06/major-news/45104/parrot-unveils-anafi-ukr-drone/"
+
+[[aircraft]]
+name = "DJI Matrice 4E/4T"
+tier = "enterprise"
+weight_g = 1219
+year = 2025
+source = "https://enterprise.dji.com/matrice-4-series/specs"
+
+[[aircraft]]
+name = "DJI Matrice 400"
+tier = "enterprise"
+weight_g = 9740
+price_usd = 10000
+year = 2025
+source = "https://enterprise.dji.com/matrice-400/specs"
+
+[[aircraft]]
+name = "DJI Agras T100"
+tier = "agri"
+weight_g = 75000
+year = 2025
+source = "https://www.dji.com/ae/support/product/t100"
+note = "空虚重量。最大離陸重量は175 kg"
+
+[thresholds_g]
+# weight lines drawn on the lineup figure (Japan)
+"100 g: 機体登録が必要" = 100
+"25 kg: 賠償保険が必須 (2025-10〜)" = 25000
+
+[thresholds_source]
+registration = "https://www.mlit.go.jp/koku/koku_ua_registration.html"
+insurance = "https://www.maff.go.jp/j/kanbo/smart/drone.html"
+
+[versions]
+# latest releases on GitHub as of 2026-12-03
+PX4 = { version = "v1.18.0", date = "2026-11-24", license = "BSD-3-Clause", url = "https://github.com/PX4/PX4-Autopilot/releases/tag/v1.18.0" }
+ArduPilot = { version = "Copter-4.7.3", date = "2026-11-19", license = "GPL-3.0", url = "https://github.com/ArduPilot/ardupilot/releases" }
+Betaflight = { version = "2026.12.1", date = "2026-12-02", license = "GPL-3.0", url = "https://github.com/betaflight/betaflight/releases" }
+INAV = { version = "9.1.0", date = "2026-07-09", url = "https://github.com/iNavFlight/inav/releases" }
+MAVSDK = { version = "v4.3.0", date = "2026-11-27", url = "https://github.com/mavlink/MAVSDK/releases" }
+QGroundControl = { version = "v5.1.5", date = "2026-10-01", url = "https://github.com/mavlink/qgroundcontrol/releases" }
+WebODM = { version = "v4.1.1", date = "2026-12-02", url = "https://github.com/OpenDroneMap/WebODM/releases" }
+MissionPlanner = { version = "1.3.83", date = "2025-09-10", url = "https://github.com/ArduPilot/MissionPlanner/releases" }

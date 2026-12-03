@@ -3,6 +3,7 @@
 dronectl faults [SCENARIO ...] [--out DIR]   run the fault matrix against SITL
 dronectl report RUN_DIR                      ULog analysis + plots for a run
 dronectl figures RUN [--also RUN ...] --out DIR   static PNG figures
+dronectl starter-figures --out DIR             starter-article figures
 dronectl render3d RUN --out DIR [--only NAME]     Gazebo re-render of logged flights
 dronectl list                                list scenarios
 """
@@ -116,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("run_dir", type=Path)
     g.add_argument("--also", type=Path, nargs="*", default=[], help="more runs for the matrix")
     g.add_argument("--out", type=Path, required=True)
+    gs = sub.add_parser("starter-figures", help="figures for the starter articles")
+    gs.add_argument("--facts", type=Path, default=Path("content/ja/starter/facts.toml"))
+    gs.add_argument("--out", type=Path, required=True)
     sub.add_parser("list", help="list scenarios")
     args = p.parse_args(argv)
     logging.basicConfig(
@@ -136,6 +140,12 @@ def main(argv: list[str] | None = None) -> int:
         from dronectl.figure3d import build_3d
 
         for path in build_3d(args.run_dir, args.out, args.work, args.only):
+            print(path)
+        return 0
+    if args.cmd == "starter-figures":
+        from dronectl.figures_starter import build_starter
+
+        for path in build_starter(args.facts, args.out):
             print(path)
         return 0
     if args.cmd == "figures":

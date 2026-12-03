@@ -10,6 +10,15 @@ published: false
 
 バージョンはすべて、2026年12月3日時点の GitHub の最新リリースです。
 
+:::message
+**この記事でわかること**
+
+- フライトスタック (PX4 / ArduPilot) の違いとライセンス
+- MAVLink・MAVSDK・ROS 2・DJI SDK の現在地
+- 今選ぶべきシミュレータと、避けたい古い情報
+- 地上局・業務アプリの定番と学ぶ順番
+:::
+
 ## 全体像: 6つの層と、オープンソース / 商用
 
 ![ドローンのソフトウェアスタック。下からシミュレータ、フライトスタック、通信・ミドルウェア、機上アプリ、地上局・業務アプリ、クラウド・運航管理の6層。各層のオープンソースと商用の代表を並べた](https://ryosukemondo.github.io/drone/content/ja/starter/img/starter_stack.png)

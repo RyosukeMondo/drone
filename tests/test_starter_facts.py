@@ -40,3 +40,24 @@ def test_lineup_prices_match_facts():
 def test_every_aircraft_has_a_source():
     for a in FACTS["aircraft"]:
         assert a["source"].startswith("https://"), a["name"]
+
+
+def test_x_posts_fit_and_qiita_variant_is_qiita_markdown():
+    from dronectl import starter_publish as sp
+
+    platforms, bodies = sp.load(STARTER)
+    assert set(platforms["articles"]) == set(bodies)
+    for slug, a in platforms["articles"].items():
+        assert not sp.check_x([p.replace("{url}", "https://qiita.com/x") for p in a["x"]]), slug
+        assert len(a["qiita_tags"]) <= 5, slug
+        q = sp.to_qiita(bodies[slug], {sp.PAGES + "02-hardware.md": "Q"}, "FOOT")
+        assert ":::message" not in q and ":::note info" in q and not q.startswith("---")
+        assert q.rstrip().endswith("FOOT")
+
+
+def test_x_length_counts_cjk_twice_and_urls_as_23():
+    from dronectl.starter_publish import x_length
+
+    assert x_length("abc") == 3
+    assert x_length("ドローン") == 8
+    assert x_length("see https://example.com/a/very/long/path") == 4 + 23

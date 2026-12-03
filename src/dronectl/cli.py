@@ -4,6 +4,7 @@ dronectl faults [SCENARIO ...] [--out DIR]   run the fault matrix against SITL
 dronectl report RUN_DIR                      ULog analysis + plots for a run
 dronectl figures RUN [--also RUN ...] --out DIR   static PNG figures
 dronectl starter-figures --out DIR             starter-article figures
+dronectl starter-sns [--post-qiita]           Qiita / X / LinkedIn variants
 dronectl render3d RUN --out DIR [--only NAME]     Gazebo re-render of logged flights
 dronectl list                                list scenarios
 """
@@ -120,6 +121,12 @@ def main(argv: list[str] | None = None) -> int:
     gs = sub.add_parser("starter-figures", help="figures for the starter articles")
     gs.add_argument("--facts", type=Path, default=Path("content/ja/starter/facts.toml"))
     gs.add_argument("--out", type=Path, required=True)
+    gp = sub.add_parser("starter-sns", help="Qiita / X / LinkedIn variants of the starter articles")
+    gp.add_argument("starter", type=Path, nargs="?", default=Path("content/ja/starter"))
+    gp.add_argument("--out", type=Path, default=Path("docs/content/ja/starter/sns"))
+    gp.add_argument(
+        "--post-qiita", action="store_true", help="create/update on Qiita (QIITA_TOKEN)"
+    )
     sub.add_parser("list", help="list scenarios")
     args = p.parse_args(argv)
     logging.basicConfig(
@@ -146,6 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         from dronectl.figures_starter import build_starter
 
         for path in build_starter(args.facts, args.out):
+            print(path)
+        return 0
+    if args.cmd == "starter-sns":
+        from dronectl import starter_publish as sp
+
+        if args.post_qiita:
+            print(sp.main_post(args.starter))
+        for path in sp.render(args.starter, args.out):
             print(path)
         return 0
     if args.cmd == "figures":

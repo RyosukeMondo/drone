@@ -31,6 +31,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: make faults RUN=runs/ci
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: make report RUN=runs/ci
         if: always()
       - uses: actions/upload-artifact@v4
